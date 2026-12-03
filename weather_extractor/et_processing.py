@@ -51,6 +51,9 @@ OPENET_COLLECTIONS = [
     (2016, "2.1", "projects/openet/assets/ensemble/conus/gridmet/monthly/v2_1"),
     (FIRST_YEAR, "2.0", "projects/openet/assets/ensemble/conus/gridmet/monthly/v2_0"),
 ]
+# Box around the contiguous United States (lon/lat): an area that misses it has no OpenET data.
+# It also takes in edges of Canada and Mexico, so it only catches areas clearly outside.
+OPENET_BOUNDS = (-125.0, 24.0, -66.5, 49.5)
 MODIS_FILL = 32700  # MOD16 codes above this are water, urban, barren, or no data
 MODIS_SCALE = 0.1  # kg/m2 per composite = mm
 MODIS_COMPOSITE_DAYS = 8
@@ -135,6 +138,12 @@ def connect(ee, project, report):
 def _area_km2(geometry):
     scale = math.cos(math.radians(geometry.centroid.y))
     return geometry.area * KM_PER_DEGREE**2 * scale
+
+
+def outside_openet(regions):
+    """Names of the (name, geometry) regions entirely outside the OpenET coverage (contiguous US)."""
+    coverage = shapely.box(*OPENET_BOUNDS)
+    return [name for name, geometry in regions if not geometry.intersects(coverage)]
 
 
 def openet_scale(area_km2):

@@ -433,6 +433,11 @@ class WeatherExtractorPlugin:
             dialog.set_running(False)
             QMessageBox.critical(self.iface.mainWindow(), "Invalid area of interest", str(exc))
             return
+        products = self._products_in_coverage(settings["et"]["products"], polygons or [("area", geometry)])
+        if not products:
+            dialog.set_running(False)
+            dialog.set_progress(0, "Ready to extract.")
+            return
         # Earth Engine is first touched here; the tab already checked the setup steps.
         try:
             ee = import_earth_engine(earth_engine_library_paths())
@@ -440,7 +445,10 @@ class WeatherExtractorPlugin:
             dialog.set_running(False)
             QMessageBox.critical(self.iface.mainWindow(), "Google Earth Engine unavailable", str(exc))
             return
-        et_settings = dict(settings["et"], output_dir=settings["output_dir"], parallel_workers=settings["parallel_workers"])
+        et_settings = dict(
+            settings["et"], products=products, output_dir=settings["output_dir"],
+            parallel_workers=settings["parallel_workers"],
+        )
         try:
             self._launch(
                 "et",
@@ -453,6 +461,43 @@ class WeatherExtractorPlugin:
             dialog.set_running(False)
             raise
         self._running_message()
+
+    def _products_in_coverage(self, products, regions):
+        """OpenET exists only in the contiguous US: ask before a run that would leave it blank.
+
+        Returns the products to download, or [] when the run is canceled.
+        """
+        from .et_processing import MODIS, OPENET, outside_openet
+
+        if OPENET not in products:
+            return list(products)
+        outside = outside_openet(regions)
+        if not outside:
+            return list(products)
+        coverage = "OpenET covers only the contiguous United States"
+        if len(outside) == len(regions):
+            if MODIS not in products:
+                QMessageBox.warning(
+                    self.iface.mainWindow(), "Outside OpenET coverage",
+                    f"{coverage}, and the area of interest is outside it, so OpenET has no data there.\n\n"
+                    "Check MODIS (global), or choose an area in the United States.",
+                )
+                return []
+            answer = QMessageBox.question(
+                self.iface.mainWindow(), "Outside OpenET coverage",
+                f"{coverage}, and the area of interest is outside it, so OpenET has no data there.\n\n"
+                "Download MODIS only?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+            )
+            return [MODIS] if answer == QMessageBox.Yes else []
+        answer = QMessageBox.question(
+            self.iface.mainWindow(), "Partly outside OpenET coverage",
+            f"{coverage}. {len(outside)} of {len(regions)} polygons are outside it "
+            f"({', '.join(outside[:5])}{', ...' if len(outside) > 5 else ''}); their OpenET columns "
+            "will be blank.\n\nContinue?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+        )
+        return list(products) if answer == QMessageBox.Yes else []
 
     def _install_aorc_dependencies(self, settings, operation="extraction"):
         """Ask, then install NOAA AORC dependencies before extraction or preview."""

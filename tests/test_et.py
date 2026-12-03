@@ -164,6 +164,15 @@ class ExtractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             et.extract_et(settings, AOI, fetcher=lambda p, y: [])
 
+    def test_areas_outside_openet_coverage(self):
+        regions = [
+            ("Alabama", AOI),
+            ("Santa Maria, Brazil", shapely.box(-54.0, -30.0, -53.0, -29.0)),
+            ("Lake Erie edge", shapely.box(-80.0, 42.0, -79.0, 43.0)),
+        ]
+        self.assertEqual(et.outside_openet(regions), ["Santa Maria, Brazil"])
+        self.assertEqual(et.outside_openet([("US and Mexico", shapely.box(-107, 28, -105, 33))]), [])
+
     def test_one_series_per_polygon(self):
         polygons = [("Upper basin", shapely.box(-88.2, 31.2, -87.6, 31.5)), ("Lower basin", shapely.box(-88.2, 30.9, -87.6, 31.2))]
         values = {"Upper basin": 40.0, "Lower basin": 70.0}
