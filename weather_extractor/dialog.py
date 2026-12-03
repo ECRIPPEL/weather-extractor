@@ -80,7 +80,7 @@ TAB_DESCRIPTIONS = [
 DEFAULT_TIMEZONE = "Etc/GMT+6"
 PARALLEL_KEY = "weather_extractor/parallel_workers"
 DATASET_KEY = "weather_extractor/gridded_dataset"
-GRID_PREVIEW_HINT = "Press 'Preview availability' to see the stations on the map."
+GRID_PREVIEW_HINT = "Press 'Check available data' to see the stations on the map."
 # Gridded datasets of tab 2: combo label, first year, name, cell size, and the smallest
 # custom grid (km).
 GRIDDED_DATASETS = {
@@ -135,6 +135,15 @@ def _format_duration(seconds):
     return f"{seconds} s"
 
 
+def plugin_version():
+    """The version in metadata.txt, for the window title."""
+    from configparser import ConfigParser
+
+    metadata = ConfigParser(interpolation=None)
+    metadata.read(Path(__file__).with_name("metadata.txt"), encoding="utf-8")
+    return metadata.get("general", "version", fallback="")
+
+
 def crs_definition(crs):
     """Return a CRS string that both QGIS and GDAL understand."""
     authid = crs.authid()
@@ -154,12 +163,13 @@ class WeatherExtractorDialog(QDialog):
     gridPreviewInvalidated = pyqtSignal()
     usgsCheckRequested = pyqtSignal(object)
     hidrowebCheckRequested = pyqtSignal(object)
+    etCheckRequested = pyqtSignal(object)
     cancelRequested = pyqtSignal()
 
     def __init__(self, iface, parent=None):
         super().__init__(parent)
         self.iface = iface
-        self.setWindowTitle("Weather Extractor")
+        self.setWindowTitle(f"Weather Extractor {plugin_version()}".strip())
         self.setMinimumWidth(540)
 
         layout = QVBoxLayout(self)
@@ -461,7 +471,7 @@ class WeatherExtractorDialog(QDialog):
 
         # Each data tab has its own Run button; it turns into Cancel while that tab runs.
         # Below the options, as 'Check available data' in tabs 3 and 4: the stations on the map, no download.
-        self.grid_preview_button = QPushButton("Preview availability")
+        self.grid_preview_button = QPushButton("Check available data")
         self.grid_preview_button.setToolTip("Show the stations on the map, without downloading data")
         self.grid_preview_button.clicked.connect(self._preview_clicked)
         self.grid_preview_status = QLabel(GRID_PREVIEW_HINT)
@@ -481,6 +491,7 @@ class WeatherExtractorDialog(QDialog):
         grid_footer_row.addWidget(self.aorc_run)
         self.et_tab = EtTab()
         self.et_tab.run_button.clicked.connect(lambda: self._run_clicked("et"))
+        self.et_tab.checkRequested.connect(self._et_check_clicked)
         self.run_buttons = {
             "aorc": self.aorc_run,
             "usgs": self.usgs_tab.run_button,
@@ -545,7 +556,7 @@ class WeatherExtractorDialog(QDialog):
         self.grid_mode.currentIndexChanged.connect(self._update_grid_widgets)
         self.dataset.currentIndexChanged.connect(self._update_dataset_widgets)
         # A new area makes the last availability checks obsolete.
-        for tab in (self.usgs_tab, self.hidroweb_tab):
+        for tab in (self.usgs_tab, self.hidroweb_tab, self.et_tab):
             self.aoi_source.currentIndexChanged.connect(tab.invalidate)
             self.layer_combo.currentIndexChanged.connect(tab.invalidate)
             self.shapefile_edit.textChanged.connect(tab.invalidate)
@@ -603,6 +614,7 @@ class WeatherExtractorDialog(QDialog):
         idle = (
             not self._running
             and not self._previewing
+            and not self.et_tab._checking
             and not any(tab._checking for tab, _, _ in self.observed_tabs.values())
         )
         ready = {"aorc": idle, "et": idle}
@@ -612,13 +624,13 @@ class WeatherExtractorDialog(QDialog):
             running_here = self._running_kind == kind
             button.setText("Cancel" if running_here else "Run")
             button.setEnabled(running_here or ready[kind])
-        self.grid_preview_button.setText("Cancel preview" if self._previewing else "Preview availability")
+        self.grid_preview_button.setText("Cancel check" if self._previewing else "Check available data")
         self.grid_preview_button.setEnabled(self._previewing or idle)
 
     def _invalidate_grid_preview(self, *_):
         """The stations move: the preview layer and its map selection no longer apply."""
         if self._grid_preview_layer_id is not None:
-            self.grid_preview_status.setText("Settings changed. Preview availability again to refresh the map.")
+            self.grid_preview_status.setText("Settings changed. Check available data again to refresh the map.")
         self.grid_preview_status.setToolTip("")
         self.set_grid_preview_layer(None)
         self.gridPreviewInvalidated.emit()
@@ -626,7 +638,7 @@ class WeatherExtractorDialog(QDialog):
     def _preview_clicked(self):
         if self._previewing:
             self.cancelRequested.emit()
-            self.grid_preview_status.setText("Canceling preview...")
+            self.grid_preview_status.setText("Canceling check...")
             return
         if not self.validate_area(require_output=False):
             return
@@ -637,7 +649,9 @@ class WeatherExtractorDialog(QDialog):
         if not settings["variables"]:
             self._invalid(TAB_GRIDDED, "No climate variables", "Select at least one climate variable.")
             return
-        if settings["dataset"] == "era5land" and not self.et_tab.confirm_setup("ERA5-Land preview"):
+        if settings["dataset"] == "era5land" and not self.et_tab.confirm_setup(
+            "ERA5-Land data", action="Check available data"
+        ):
             return
         self.gridPreviewRequested.emit(settings)
 
@@ -706,6 +720,31 @@ class WeatherExtractorDialog(QDialog):
     def set_checking(self, checking, kind="usgs"):
         """Availability check of an observed-data tab running in the background."""
         self.observed_tabs[kind][0].set_checking(checking)
+        for group in self._input_groups[:2]:
+            group.setEnabled(not checking)
+        self._update_run_buttons()
+
+    def _et_check_clicked(self):
+        """Tab 5: which polygons have ET data in the period, before downloading."""
+        if self.et_tab._checking:
+            self.cancelRequested.emit()
+            return
+        if not self.validate_area(require_output=False):
+            return
+        settings = self.et_tab.get_settings()
+        if settings["start_year"] > settings["end_year"]:
+            self._invalid(TAB_ET, "Invalid year range", "The first year must be on or before the last year.")
+            return
+        if not settings["products"]:
+            self._invalid(TAB_ET, "No product selected", "Check OpenET, MODIS, or both.")
+            return
+        if not self.et_tab.confirm_setup(action="Check available data"):
+            return
+        self.etCheckRequested.emit(self.get_settings())
+
+    def set_et_checking(self, checking):
+        """The tab 5 check running in the background."""
+        self.et_tab.set_checking(checking)
         for group in self._input_groups[:2]:
             group.setEnabled(not checking)
         self._update_run_buttons()
@@ -907,13 +946,13 @@ class WeatherExtractorDialog(QDialog):
     def _subbasin_selection_changed(self, *_):
         self._update_subbasin_status()
         if self.subbasin_filter.isChecked():
-            for tab in (self.usgs_tab, self.hidroweb_tab):
+            for tab in (self.usgs_tab, self.hidroweb_tab, self.et_tab):
                 tab.invalidate()
             self._invalidate_grid_preview()
 
     def _subbasin_filter_changed(self, _checked):
         self._update_subbasin_status()
-        for tab in (self.usgs_tab, self.hidroweb_tab):
+        for tab in (self.usgs_tab, self.hidroweb_tab, self.et_tab):
             tab.invalidate()
         self._invalidate_grid_preview()
 
@@ -1140,6 +1179,17 @@ class WeatherExtractorDialog(QDialog):
             return self._invalid(TAB_ET, "Invalid year range", "The first year must be on or before the last year.")
         if not settings["products"]:
             return self._invalid(TAB_ET, "No product selected", "Check OpenET, MODIS, or both.")
+        if settings["polygon_names"] is not None:
+            if not self.et_tab.has_check():
+                return self._invalid(
+                    TAB_ET, "Check available data first",
+                    "Press 'Check available data', select polygons on the map, then press Run.",
+                )
+            if not settings["polygon_names"]:
+                return self._invalid(
+                    TAB_ET, "No polygons selected",
+                    "Select polygons of the check layer on the map, or clear 'Only polygons selected on the map'.",
+                )
         return self.et_tab.confirm_setup()
 
     def validate_aorc(self):
@@ -1160,8 +1210,8 @@ class WeatherExtractorDialog(QDialog):
         if settings["station_ids"] is not None:
             if self._grid_preview_layer() is None:
                 return self._invalid(
-                    TAB_GRIDDED, "Preview availability first",
-                    "Press 'Preview availability', select stations on the map, then press Run.",
+                    TAB_GRIDDED, "Check available data first",
+                    "Press 'Check available data', select stations on the map, then press Run.",
                 )
             if not settings["station_ids"]:
                 return self._invalid(

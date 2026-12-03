@@ -164,6 +164,24 @@ class ExtractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             et.extract_et(settings, AOI, fetcher=lambda p, y: [])
 
+    def test_check_of_available_data(self):
+        regions = [("Alabama", AOI), ("Santa Maria", shapely.box(-54.0, -30.0, -53.0, -29.0))]
+
+        def counter(products, regions, start_year, end_year):
+            self.assertEqual((products, start_year, end_year), ([et.OPENET, et.MODIS], 2023, 2024))
+            return {"Alabama": {et.OPENET: 24, et.MODIS: 24}, "Santa Maria": {et.OPENET: 0, et.MODIS: 24}}
+
+        settings = {"start_year": 2023, "end_year": 2024, "products": [et.MODIS, et.OPENET]}
+        result = et.check_availability(settings, regions, counter=counter)
+        self.assertEqual([(row["name"], row["status"]) for row in result["regions"]],
+                         [("Alabama", "all"), ("Santa Maria", "some")])
+        self.assertEqual(result["expected"], 24)
+        self.assertTrue(result["headline"].startswith("Found data: OpenET in 1 of 2, MODIS in 2 of 2 polygon(s) for 2023-2024"))
+        self.assertIn("Santa Maria: OpenET 0/24 months, MODIS 24/24 months", result["summary"])
+        self.assertIn("OpenET covers only the contiguous United States", result["summary"])
+        with self.assertRaises(ValueError):
+            et.check_availability(dict(settings, products=[]), regions, counter=counter)
+
     def test_areas_outside_openet_coverage(self):
         regions = [
             ("Alabama", AOI),

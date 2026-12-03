@@ -227,7 +227,7 @@ def select_stations(window, stations, labels, names):
     keep = np.array([station["station"] in wanted for station in stations], dtype=bool)
     if not keep.any():
         raise ValueError(
-            "None of the stations selected on the map belongs to this grid. Press 'Preview availability' "
+            "None of the stations selected on the map belongs to this grid. Press 'Check available data' "
             "again and select the stations, or clear 'Only stations selected on the map'."
         )
     labels = np.asarray(labels)

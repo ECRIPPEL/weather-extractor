@@ -37,17 +37,27 @@ USGS_MODULES = ["numpy", "pandas", "requests", "shapely", "osgeo"]
 ET_MODULES = ["numpy", "pandas", "shapely"]
 TASK_TITLES = {
     "aorc": "Weather Extractor: gridded weather",
-    "grid_preview": "Weather Extractor: gridded availability preview",
+    "grid_preview": "Weather Extractor: check available gridded data",
     "usgs_check": "Weather Extractor: check USGS data",
     "usgs": "Weather Extractor: USGS data",
     "hidroweb_check": "Weather Extractor: check HidroWeb data",
     "hidroweb": "Weather Extractor: HidroWeb data",
     "et": "Weather Extractor: evapotranspiration",
+    "et_check": "Weather Extractor: check available evapotranspiration data",
     "deps": "Weather Extractor: install NOAA AORC dependencies",
 }
 RESULT_TITLES = {"aorc": "Gridded weather", "usgs": "USGS data", "hidroweb": "HidroWeb data", "et": "Evapotranspiration"}
 CHECK_FUNCTIONS = {"usgs": "usgs_inventory", "hidroweb": "hidroweb_inventory"}
 GRID_PREVIEW_GROUP = "Gridded data (preview)"
+ET_CHECK_GROUP = "Evapotranspiration (preview)"
+# Name of the single region of tab 5 when the whole area of interest is one series.
+WHOLE_AREA = "area of interest"
+# Tab 5 check layer: ET data per polygon -> (legend label, fill color with transparency).
+ET_DATA_STYLES = {
+    "all": ("Data for every product", "51,160,44,90"),
+    "some": ("Data for some products", "255,127,0,90"),
+    "none": ("No data", "150,150,150,90"),
+}
 # Tab 2 grid modes with one station per point (as aorc_processing.POINT_MODES).
 POINT_MODES = ("points", "centroids")
 
@@ -102,6 +112,8 @@ class WeatherExtractorPlugin:
         # Settings of the NOAA AORC extraction waiting for its dependencies.
         self._pending_extraction = None
         self._pending_preview = None
+        # (name, geometry) of the polygons of the last tab 5 check, drawn on the map when it ends.
+        self._et_check_regions = []
 
     def initGui(self):
         self.action = QAction(
@@ -133,6 +145,8 @@ class WeatherExtractorPlugin:
         dialog.gridPreviewInvalidated.connect(self._clear_grid_preview)
         dialog.usgsCheckRequested.connect(lambda settings: self._start_check("usgs", settings))
         dialog.hidrowebCheckRequested.connect(lambda settings: self._start_check("hidroweb", settings))
+        dialog.etCheckRequested.connect(self._start_et_check)
+        dialog.et_tab.checkInvalidated.connect(self._clear_et_check)
         dialog.cancelRequested.connect(self._cancel_extraction)
         dialog.finished.connect(self._dialog_closed)
         self.dialog = dialog
@@ -228,9 +242,9 @@ class WeatherExtractorPlugin:
         if estimate > LARGE_STATION_COUNT:
             answer = QMessageBox.question(
                 self.iface.mainWindow(),
-                "Large station preview",
+                "Many stations to check",
                 f"This grid layout may add about {estimate:,} points to the map. "
-                "The preview does not download weather data, but a large point layer may take "
+                "The check does not download weather data, but a large point layer may take "
                 "time and memory to display.\n\nContinue?",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
@@ -265,17 +279,17 @@ class WeatherExtractorPlugin:
                 def function(progress, is_canceled):
                     progress(10.0, "Reading AORC grid metadata...")
                     if is_canceled():
-                        raise InterruptedError("The gridded availability preview was canceled.")
+                        raise InterruptedError("The check of available gridded data was canceled.")
                     return build_preview(settings, geometry)
         except Exception as exc:
-            dialog.grid_preview_status.setText(f"Preview could not start: {exc}")
+            dialog.grid_preview_status.setText(f"Check could not start: {exc}")
             QMessageBox.critical(
-                self.iface.mainWindow(), "Gridded availability preview unavailable", str(exc)
+                self.iface.mainWindow(), "Check of available data unavailable", str(exc)
             )
             return
 
         dialog.set_grid_previewing(True)
-        dialog.set_progress(0, "Preparing gridded availability preview...")
+        dialog.set_progress(0, "Checking available gridded data...")
         try:
             self._launch("grid_preview", function, dialog.set_progress)
         except Exception:
@@ -423,17 +437,32 @@ class WeatherExtractorPlugin:
         from .et_processing import extract_et, import_earth_engine
         from .et_tab import earth_engine_library_paths
 
+        import shapely
+
         try:
-            geometry = self._get_aoi_geometry(settings, show=False)
-            # One series per polygon (each area of interest), or the mean over the whole area.
-            polygons = None
-            if settings["et"].get("area_mode") == "polygons":
-                polygons = self._aoi_features(settings, show=False)[1]
+            geometry, regions = self._et_regions(settings)
         except Exception as exc:
             dialog.set_running(False)
             QMessageBox.critical(self.iface.mainWindow(), "Invalid area of interest", str(exc))
             return
-        products = self._products_in_coverage(settings["et"]["products"], polygons or [("area", geometry)])
+        # 'Only polygons selected on the map': the polygons selected on the check layer.
+        names = settings["et"].get("polygon_names")
+        if names is not None:
+            regions = [region for region in regions if region[0] in set(names)]
+            if not regions:
+                dialog.set_running(False)
+                dialog.set_progress(0, "Ready to extract.")
+                QMessageBox.warning(
+                    self.iface.mainWindow(), "No polygons selected",
+                    "None of the polygons selected on the map belongs to this area. Check available data again.",
+                )
+                return
+        # One series per polygon (each area of interest), or the mean over the whole area.
+        polygons = None
+        if settings["et"].get("area_mode") == "polygons":
+            polygons = regions
+            geometry = shapely.union_all([region for _, region in regions])
+        products = self._products_in_coverage(settings["et"]["products"], regions)
         if not products:
             dialog.set_running(False)
             dialog.set_progress(0, "Ready to extract.")
@@ -461,6 +490,115 @@ class WeatherExtractorPlugin:
             dialog.set_running(False)
             raise
         self._running_message()
+
+    def _et_regions(self, settings):
+        """Tab 5 regions as (name, geometry): each polygon of tab 1, or the whole area as one."""
+        geometry = self._get_aoi_geometry(settings, show=False)
+        if settings["et"].get("area_mode") == "polygons":
+            return geometry, self._aoi_features(settings, show=False)[1]
+        return geometry, [(WHOLE_AREA, geometry)]
+
+    def _start_et_check(self, settings):
+        """Tab 5 'Check available data': months with OpenET and MODIS images, per polygon."""
+        dialog = self.dialog
+        if dialog is None or self._task_active:
+            return
+        if self._missing_modules(ET_MODULES, "Evapotranspiration dependencies are missing"):
+            return
+        from .et_processing import check_availability, import_earth_engine
+        from .et_tab import earth_engine_library_paths
+
+        try:
+            _geometry, regions = self._et_regions(settings)
+        except Exception as exc:
+            QMessageBox.critical(self.iface.mainWindow(), "Invalid area of interest", str(exc))
+            return
+        try:
+            ee = import_earth_engine(earth_engine_library_paths())
+        except Exception as exc:
+            QMessageBox.critical(self.iface.mainWindow(), "Google Earth Engine unavailable", str(exc))
+            return
+        et_settings = dict(settings["et"])
+        self._et_check_regions = regions
+        dialog.set_et_checking(True)
+        try:
+            self._launch(
+                "et_check",
+                lambda progress, is_canceled: check_availability(
+                    et_settings, regions, progress, is_canceled, ee_module=ee
+                ),
+                dialog.et_tab.set_check_progress,
+            )
+        except Exception:
+            dialog.set_et_checking(False)
+            raise
+
+    def _et_check_finished(self, successful, result, error):
+        dialog = self.dialog
+        if dialog is None:
+            return
+        dialog.set_et_checking(False)
+        if successful:
+            self._show_et_check(result)
+            dialog.et_tab.set_check_result(result["headline"], result["summary"])
+        elif error is not None and not isinstance(error, InterruptedError):
+            dialog.et_tab.set_check_result(f"Check failed: {error}", "")
+            QMessageBox.critical(self.iface.mainWindow(), "Evapotranspiration check failed", str(error))
+        else:
+            dialog.et_tab.set_check_result("Check canceled.", "")
+
+    def _show_et_check(self, result):
+        """The checked polygons on the map, colored by the ET data they have; their selection is used by Run."""
+        from qgis.core import QgsCategorizedSymbolRenderer, QgsRendererCategory
+
+        self._clear_et_check()
+        project = QgsProject.instance()
+        group = project.layerTreeRoot().insertGroup(0, ET_CHECK_GROUP)
+        products = result["products"]
+        fields = "&".join(
+            ["field=polygon:string"] + [f"field={product}_months:integer" for product in products] + ["field=data:string"]
+        )
+        layer = QgsVectorLayer(f"MultiPolygon?crs=EPSG:4326&{fields}", "Evapotranspiration data (preview)", "memory")
+        geometries = dict(self._et_check_regions)
+        features = []
+        for row in result["regions"]:
+            feature = QgsFeature(layer.fields())
+            feature.setAttributes(
+                [row["name"]] + [row["months"][product] for product in products] + [ET_DATA_STYLES[row["status"]][0]]
+            )
+            geometry = QgsGeometry.fromWkt(geometries[row["name"]].wkt)
+            geometry.convertToMultiType()
+            feature.setGeometry(geometry)
+            features.append(feature)
+        layer.dataProvider().addFeatures(features)
+        layer.updateExtents()
+        categories = [
+            QgsRendererCategory(
+                label,
+                QgsFillSymbol.createSimple({"color": color, "outline_color": "60,60,60", "outline_width": "0.4"}),
+                label,
+            )
+            for label, color in ET_DATA_STYLES.values()
+        ]
+        layer.setRenderer(QgsCategorizedSymbolRenderer("data", categories))
+        project.addMapLayer(layer, False)
+        group.addLayer(layer)
+        self.iface.setActiveLayer(layer)
+        self.iface.zoomToActiveLayer()
+        if self.dialog is not None:
+            self.dialog.et_tab.set_check_layer(layer.id())
+
+    def _clear_et_check(self):
+        if self.dialog is not None:
+            self.dialog.et_tab.set_check_layer(None)
+        project = QgsProject.instance()
+        root = project.layerTreeRoot()
+        group = root.findGroup(ET_CHECK_GROUP)
+        if group is None:
+            return
+        for node in group.findLayers():
+            project.removeMapLayer(node.layerId())
+        root.removeChildNode(group)
 
     def _products_in_coverage(self, products, regions):
         """OpenET exists only in the contiguous US: ask before a run that would leave it blank.
@@ -515,7 +653,7 @@ class WeatherExtractorPlugin:
         if answer != QMessageBox.Yes:
             if operation == "preview":
                 dialog.set_grid_previewing(False)
-                dialog.grid_preview_status.setText("AORC preview requires the optional data dependencies.")
+                dialog.grid_preview_status.setText("Checking AORC data requires the optional data dependencies.")
             else:
                 dialog.set_running(False)
                 dialog.set_progress(0, "Ready to extract.")
@@ -549,7 +687,7 @@ class WeatherExtractorPlugin:
         if dialog is None:
             return
         if successful and preview_settings is not None:
-            dialog.set_progress(0, "Weather Extractor dependencies installed. Starting the availability preview...")
+            dialog.set_progress(0, "Weather Extractor dependencies installed. Checking available data...")
             self._start_grid_preview(preview_settings)
             return
         if successful and settings is not None:
@@ -597,6 +735,9 @@ class WeatherExtractorPlugin:
         if self.action is not None:
             self.action.setEnabled(True)
         dialog = self.dialog
+        if kind == "et_check":
+            self._et_check_finished(successful, result, error)
+            return
         if kind.endswith("_check"):
             self._check_finished(kind[: -len("_check")], successful, result, error)
             return
@@ -640,14 +781,14 @@ class WeatherExtractorPlugin:
             self._show_grid_preview(result)
             dialog.grid_preview_status.setText(result["headline"])
             dialog.grid_preview_status.setToolTip(result["summary"])
-            dialog.set_progress(100, "Availability preview ready; no weather data was downloaded.")
+            dialog.set_progress(100, "Check complete; no weather data was downloaded.")
         elif error is not None and not isinstance(error, InterruptedError):
-            dialog.grid_preview_status.setText(f"Preview failed: {error}")
-            dialog.set_progress(0, "Availability preview failed.")
-            QMessageBox.critical(self.iface.mainWindow(), "Gridded availability preview failed", str(error))
+            dialog.grid_preview_status.setText(f"Check failed: {error}")
+            dialog.set_progress(0, "Check of available data failed.")
+            QMessageBox.critical(self.iface.mainWindow(), "Check of available gridded data failed", str(error))
         else:
-            dialog.grid_preview_status.setText("Preview canceled.")
-            dialog.set_progress(0, "Availability preview canceled.")
+            dialog.grid_preview_status.setText("Check canceled.")
+            dialog.set_progress(0, "Check canceled.")
 
     def _show_grid_preview(self, result):
         project = QgsProject.instance()

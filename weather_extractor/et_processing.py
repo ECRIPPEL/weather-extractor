@@ -4,11 +4,11 @@ Earth Engine only averages each image over the area; the monthly calendar work
 (spreading MODIS 8-day composites over months) is done locally, which keeps
 every Earth Engine request small. Sign-in and the Cloud project are handled by
 the Google Earth Engine QGIS plugin; nothing here contacts Earth Engine until
-an extraction runs.
+a check or an extraction runs. The check reads only image dates, not values.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime
 import json
 import math
 import os
@@ -211,6 +211,97 @@ def fetch_year(ee, product, region, year, scale):
 
         features = ee.FeatureCollection(months.map(openet_mean))
     return [dict(feature["properties"]) for feature in features.getInfo()["features"]]
+
+
+def available_months(ee, products, regions, start_year, end_year):
+    """Months with images of each product over each (name, geometry) region, in one request.
+
+    Only image dates are read, not values: {name: {product: months}}.
+    """
+    start, end = f"{start_year}-01-01", f"{end_year + 1}-01-01"
+    collections = {}
+    if OPENET in products:
+        merged, upper = None, end_year + 1
+        for first, _version, asset in OPENET_COLLECTIONS:  # newest first
+            low = max(start_year, first)
+            if low < upper:
+                part = ee.ImageCollection(asset).filterDate(f"{low}-01-01", f"{upper}-01-01")
+                merged = part if merged is None else merged.merge(part)
+            upper = min(upper, first)
+        collections[OPENET] = merged
+    if MODIS in products:
+        collections[MODIS] = ee.ImageCollection(PRODUCTS[MODIS]["collection"]).filterDate(start, end)
+    features = ee.FeatureCollection([
+        ee.Feature(ee.Geometry(shapely.geometry.mapping(simplified(geometry)), None, False), {"name": name})
+        for name, geometry in regions
+    ])
+
+    def months(feature):
+        values = {
+            product: collection.filterBounds(feature.geometry())
+            .aggregate_array("system:time_start")
+            .map(lambda time: ee.Date(time).format("YYYY-MM"))
+            .distinct()
+            .size()
+            for product, collection in collections.items()
+        }
+        return ee.Feature(None, values).set("name", feature.get("name"))
+
+    table = features.map(months).getInfo()["features"]
+    return {
+        row["properties"]["name"]: {product: int(row["properties"].get(product) or 0) for product in collections}
+        for row in table
+    }
+
+
+def check_availability(settings, regions, progress=None, is_canceled=None, ee_module=None, counter=None):
+    """ET data available for each (name, geometry) region, without downloading values.
+
+    ``counter(products, regions, start_year, end_year)`` replaces Earth Engine in tests.
+    """
+    start_year, end_year = int(settings["start_year"]), int(settings["end_year"])
+    products = [p for p in (OPENET, MODIS) if p in settings["products"]]
+    if not products:
+        raise ValueError("Select OpenET, MODIS, or both.")
+    if start_year > end_year:
+        raise ValueError("The first year must be on or before the last year.")
+    is_canceled = is_canceled or (lambda: False)
+    if progress:
+        progress(5.0, "Checking available evapotranspiration data in Earth Engine...")
+    if counter is None:
+        ee = ee_module
+        connect(ee, settings["project"], lambda percentage, message: progress and progress(percentage, message))
+
+        def counter(products, regions, start_year, end_year):
+            return available_months(ee, products, regions, start_year, end_year)
+
+    months = _with_retries(lambda: counter(products, regions, start_year, end_year), is_canceled)
+    expected = 12 * (end_year - start_year + 1)
+    rows = []
+    for name, _geometry in regions:
+        found = {product: months.get(name, {}).get(product, 0) for product in products}
+        status = "all" if all(found.values()) else ("some" if any(found.values()) else "none")
+        rows.append({"name": name, "months": found, "status": status})
+    count = len(rows)
+    parts = [
+        f"{PRODUCTS[product]['label']} in {sum(1 for row in rows if row['months'][product]):,} of {count:,}"
+        for product in products
+    ]
+    headline = (
+        f"Found data: {', '.join(parts)} polygon(s) for {start_year}-{end_year} "
+        f"(checked {datetime.now():%H:%M}). Hover for details."
+    )
+    summary = "\n".join(
+        f"{row['name']}: " + ", ".join(
+            f"{PRODUCTS[product]['label']} {row['months'][product]}/{expected} months" for product in products
+        )
+        for row in rows
+    )
+    if OPENET in products and any(not row["months"][OPENET] for row in rows):
+        summary += "\nOpenET covers only the contiguous United States."
+    if progress:
+        progress(100.0, "Check complete; no evapotranspiration data was downloaded.")
+    return {"regions": rows, "products": products, "expected": expected, "headline": headline, "summary": summary}
 
 
 def _with_retries(function, is_canceled, sleep=time.sleep):

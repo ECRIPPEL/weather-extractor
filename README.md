@@ -1,6 +1,6 @@
 # Weather Extractor
 
-**Version 2.5.0**
+**Version 2.5.1**
 
 Weather Extractor is a QGIS plugin for accessing hydroclimatic data from multiple sources in a single interface. It brings together gridded weather data from NOAA’s AORC and ERA5-Land, observations from USGS, EPA, NOAA and Brazil’s ANA, and satellite-based evapotranspiration estimates from OpenET and MODIS.
 
@@ -14,7 +14,7 @@ Define your area of interest and period, explore available data, and download th
 
 In QGIS, open **Plugins > Manage and Install Plugins**, search for **Weather Extractor**, and click **Install Plugin**.
 
-Alternatively, download `Weather_Extractor-2.5.0.zip` from [Releases](https://github.com/ECRIPPEL/weather-extractor/releases) and install it through **Plugins > Manage and Install Plugins > Install from ZIP**.
+Alternatively, download `Weather_Extractor-2.5.1.zip` from [Releases](https://github.com/ECRIPPEL/weather-extractor/releases) and install it through **Plugins > Manage and Install Plugins > Install from ZIP**.
 
 ### NOAA AORC dependencies
 
@@ -58,7 +58,7 @@ Choose between two datasets:
 
 Both provide precipitation, temperature, solar radiation, humidity and wind from hourly data. The plugin exports daily and/or hourly time series and calculates FAO-56 reference evapotranspiration. ERA5-Land also provides evaporation, runoff and soil moisture.
 
-Click **Preview availability** to display the exact station locations for the selected grid layout, along with the selected date range, variables and source coverage limits. The preview reads grid metadata only and does not download weather data. AORC coverage is limited to the contiguous United States and contributing areas; ERA5-Land is land-only, so some grid cells may have no values. To download only some stations, select them on the map and enable **Only stations selected on the map**.
+Click **Check available data** to display the exact station locations for the selected grid layout, along with the selected date range, variables and source coverage limits. The check reads grid metadata only and does not download weather data. AORC coverage is limited to the contiguous United States and contributing areas; ERA5-Land is land-only, so some grid cells may have no values. To download only some stations, select them on the map and enable **Only stations selected on the map**.
 
 Choose how to distribute extraction points (**Grid size**):
 
@@ -111,6 +111,8 @@ Download monthly actual evapotranspiration estimates through Google Earth Engine
 | OpenET | Contiguous United States | 30 m | 2016 |
 | MODIS | Global | 500 m | 2000 |
 
+Click **Check available data** to see, without downloading values, how many months of each product exist for each polygon in the period; the polygons appear on the map coloured by the data they have. OpenET covers only the contiguous United States. To download only some polygons, select them on the map and enable **Only polygons selected on the map**.
+
 These series can support evapotranspiration comparisons and watershed water-balance assessments.
 
 ## Outputs
@@ -141,7 +143,7 @@ Observed daily series include every day in the requested period, using `-99` for
 
 If you use Weather Extractor, please cite:
 
-> Weather Extractor contributors (2026). *Weather Extractor* (version 2.5.0) [QGIS plugin]. https://github.com/ECRIPPEL/weather-extractor
+> Weather Extractor contributors (2026). *Weather Extractor* (version 2.5.1) [QGIS plugin]. https://github.com/ECRIPPEL/weather-extractor
 
 Please also cite the datasets and methods used in your work:
 
