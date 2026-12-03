@@ -44,14 +44,25 @@ from .hidroweb_tab import HidrowebTab
 from .usgs_tab import UsgsTab
 
 
-POLYGON_FILE_FILTER = (
-    "Polygon files (*.shp *.gpkg *.geojson *.json);;Shapefiles (*.shp);;"
+VECTOR_FILE_FILTER = (
+    "Vector files (*.shp *.gpkg *.geojson *.json);;Shapefiles (*.shp);;"
     "GeoPackage (*.gpkg);;GeoJSON (*.geojson *.json)"
 )
-POLYGON_FILE_SUFFIXES = (".shp", ".gpkg", ".geojson", ".json")
+VECTOR_FILE_SUFFIXES = (".shp", ".gpkg", ".geojson", ".json")
 
 
 TAB_AREA, TAB_GRIDDED, TAB_USGS, TAB_HIDROWEB, TAB_ET = range(5)
+# With a point of interest there is no area: these tabs need a polygon and are turned off.
+POLYGON_TABS = (TAB_USGS, TAB_HIDROWEB, TAB_ET)
+# Grid size choices of tab 2 ({cell}: the cell size of the dataset). "points" needs a point
+# file in tab 1 ('Load a point of interest'); the others need a polygon area.
+GRID_CHOICES = [
+    ("original", "Original grid ({cell})"),
+    ("points", "Coordinate of interest"),
+    ("centroids", "Centroid of polygons"),
+    ("single", "Centroid of the area of interest"),
+    ("block", "Custom grid"),
+]
 TAB_TITLES = ["1. Setup", "2. Gridded Data", "3. USGS Data", "4. HidroWeb Data", "5. Remote Sensing"]
 # Shown above the tabs; short enough for two lines, so the window keeps its height.
 TAB_DESCRIPTIONS = [
@@ -63,22 +74,23 @@ TAB_DESCRIPTIONS = [
     "NOAA GHCN daily and hourly rain gauges.",
     "ANA HidroWeb (Brazil): daily discharge, water level, and rainfall of the national "
     "hydrometeorological network.",
-    "Remote sensing evapotranspiration: monthly OpenET and MODIS means over the area of interest.",
+    "Remote sensing evapotranspiration: monthly OpenET and MODIS means over the area of interest "
+    "or over each of its polygons.",
 ]
 DEFAULT_TIMEZONE = "Etc/GMT+6"
 PARALLEL_KEY = "weather_extractor/parallel_workers"
 DATASET_KEY = "weather_extractor/gridded_dataset"
 GRID_PREVIEW_HINT = "Press 'Preview availability' to see the stations on the map."
-# Gridded datasets of tab 2: combo label, first year, name in the grid choices, cell size,
-# fixed block sizes (km), and the smallest custom block (km).
+# Gridded datasets of tab 2: combo label, first year, name, cell size, and the smallest
+# custom grid (km).
 GRIDDED_DATASETS = {
     "aorc": {
         "label": "AORC (USA, ~800 m, from 1979)", "first_year": 1979, "first_tip": "From 1979 (data starts on 1979-02-01)",
-        "name": "AORC", "cell": "~800 m", "blocks": (5, 10, 50), "min_block": 1.0,
+        "name": "AORC", "cell": "~800 m", "min_block": 1.0,
     },
     "era5land": {
         "label": "ERA5-Land (global, ~9 km, from 1950)", "first_year": 1950, "first_tip": "From 1950",
-        "name": "ERA5-Land", "cell": "~9 km", "blocks": (50,), "min_block": 10.0,
+        "name": "ERA5-Land", "cell": "~9 km", "min_block": 10.0,
     },
 }
 # Variables only ERA5-Land has; their boxes are hidden for AORC.
@@ -163,12 +175,11 @@ class WeatherExtractorDialog(QDialog):
 
         self.aoi_source = QComboBox()
         self.aoi_source.addItem("Load a polygon file from disk", "shapefile")
+        self.aoi_source.addItem("Load a point of interest", "points_file")
         self.aoi_source.addItem("Choose a polygon layer from the project", "selected_layer")
         self.aoi_source.addItem("Draw a polygon on the map", "draw")
         self.aoi_source.addItem("Enter bounding coordinates", "bounds")
-        self.aoi_source.setToolTip(
-            "The area of interest"
-        )
+        self.aoi_source.setToolTip("The area of interest, or points of interest (gridded data only)")
 
         self.layer_combo = QComboBox()
         self.layer_combo.addItem("Select a polygon layer", None)
@@ -191,6 +202,15 @@ class WeatherExtractorDialog(QDialog):
             "Polygon file (shapefile, GeoPackage, or GeoJSON)",
             self.shapefile_edit,
             self.shapefile_button,
+        )
+        self.points_edit = QLineEdit()
+        self.points_edit.setPlaceholderText("Select a point file (.shp, .gpkg, .geojson)")
+        self.points_button = QPushButton("Browse...")
+        self.points_button.clicked.connect(self._browse_points)
+        self._set_tooltip(
+            "Point file: one gridded station per point",
+            self.points_edit,
+            self.points_button,
         )
 
         self.draw_button = QPushButton("Draw polygon on map...")
@@ -235,8 +255,12 @@ class WeatherExtractorDialog(QDialog):
         # One form row whose label and field follow the selected input type.
         self.source_pages = {
             "shapefile": (
-                "Polygon file (required)",
+                "Vector file (required)",
                 self._row_widget(self.shapefile_edit, self.shapefile_button),
+            ),
+            "points_file": (
+                "Vector file (required)",
+                self._row_widget(self.points_edit, self.points_button),
             ),
             "selected_layer": ("Polygon layer (required)", self.layer_combo),
             "draw": ("Map drawing", self.draw_button),
@@ -270,7 +294,7 @@ class WeatherExtractorDialog(QDialog):
 
         aoi_form.addRow("Input layer", self.aoi_source)
         aoi_form.addRow(self.source_label, self.source_stack)
-        aoi_form.addRow("Sub-basins", subbasin_widget)
+        aoi_form.addRow("Multiple polygons", subbasin_widget)
         aoi_form.addRow(
             "Elevation raster (optional)", self._row_widget(self.dem_path, self.dem_button)
         )
@@ -321,9 +345,7 @@ class WeatherExtractorDialog(QDialog):
         self.block_km.setDecimals(1)
         self.block_km.setValue(25.0)
         self.block_km.setSuffix(" km")
-        self.block_km.setToolTip(
-            "Block width (approximate)"
-        )
+        self.block_km.setToolTip("Custom grid size (km)")
         self.grid_widget = self._row_widget(self.grid_mode, self.block_km)
 
         # Shared by every tab: AORC years computed at once and web requests sent at once.
@@ -450,9 +472,19 @@ class WeatherExtractorDialog(QDialog):
         self.grid_preview_button.clicked.connect(self._preview_clicked)
         self.grid_preview_status = QLabel(GRID_PREVIEW_HINT)
         self.grid_preview_status.setWordWrap(True)
+        # As in tabs 3 and 4: Run downloads only the preview stations selected on the map.
+        self.grid_only_selected = QCheckBox("Only stations selected on the map")
+        self.grid_only_selected.setToolTip("Run downloads only the preview stations selected on the map")
+        self.grid_only_selected.toggled.connect(self._update_grid_counter)
+        self.grid_counter = QLabel()
         self.aorc_run = QPushButton("Run")
         self.aorc_run.setToolTip("Extract gridded weather for the area of tab 1")
         self.aorc_run.clicked.connect(lambda: self._run_clicked("aorc"))
+        grid_footer = QWidget()
+        grid_footer_row = QHBoxLayout(grid_footer)
+        grid_footer_row.setContentsMargins(0, 0, 0, 0)
+        grid_footer_row.addWidget(self.grid_counter, 1)
+        grid_footer_row.addWidget(self.aorc_run)
         self.et_tab = EtTab()
         self.et_tab.run_button.clicked.connect(lambda: self._run_clicked("et"))
         self.run_buttons = {
@@ -468,7 +500,7 @@ class WeatherExtractorDialog(QDialog):
         self.tabs.addTab(
             self._tab_page(
                 period_group, aorc_output_group, self.grid_preview_button, self.grid_preview_status,
-                footer=self.aorc_run,
+                self.grid_only_selected, footer=grid_footer,
             ),
             TAB_TITLES[TAB_GRIDDED],
         )
@@ -497,7 +529,7 @@ class WeatherExtractorDialog(QDialog):
         layout.addWidget(self.progress_label)
         layout.addWidget(self.progress_bar)
         layout.addWidget(self.buttons)
-        self._input_groups = (aoi_group, output_group, period_group, aorc_output_group)
+        self._input_groups = (aoi_group, output_group, period_group, aorc_output_group, self.grid_only_selected)
         # Refreshes the elapsed time every second, also while a server is slow to answer.
         self._progress = (0.0, "")
         self._progress_time = time.monotonic()
@@ -507,6 +539,7 @@ class WeatherExtractorDialog(QDialog):
         self._running = False
         self._running_kind = None
         self._previewing = False
+        self._grid_preview_layer_id = None
         self._subbasin_layer = None
         self._started = time.monotonic()
         self.aoi_source.currentIndexChanged.connect(self._update_source_widgets)
@@ -524,26 +557,23 @@ class WeatherExtractorDialog(QDialog):
             self.bounds_crs.crsChanged.connect(tab.invalidate)
             for field in (self.west_lon, self.south_lat, self.east_lon, self.north_lat):
                 field.valueChanged.connect(tab.invalidate)
+        # Only what moves the stations clears the preview; years and variables do not, so the
+        # stations selected on the map stay selected.
         for signal in (
             self.aoi_source.currentIndexChanged,
             self.layer_combo.currentIndexChanged,
             self.shapefile_edit.textChanged,
+            self.points_edit.textChanged,
             self.bounds_crs.crsChanged,
             self.west_lon.valueChanged,
             self.south_lat.valueChanged,
             self.east_lon.valueChanged,
             self.north_lat.valueChanged,
             self.dataset.currentIndexChanged,
-            self.start_year.valueChanged,
-            self.end_year.valueChanged,
             self.grid_mode.currentIndexChanged,
             self.block_km.valueChanged,
-            self.daily_step.toggled,
-            self.hourly_step.toggled,
         ):
             signal.connect(self._invalidate_grid_preview)
-        for check in self.variable_checks.values():
-            check.toggled.connect(self._invalidate_grid_preview)
         self._update_source_widgets()
         self._update_subbasin_layer()
         self._update_dataset_widgets()
@@ -557,10 +587,7 @@ class WeatherExtractorDialog(QDialog):
             column.addWidget(widget)
         column.addStretch(1)
         if footer is not None:
-            row = QHBoxLayout()
-            row.addStretch(1)
-            row.addWidget(footer)
-            column.addLayout(row)
+            column.addWidget(footer)
         return page
 
     @staticmethod
@@ -594,8 +621,11 @@ class WeatherExtractorDialog(QDialog):
         self.grid_preview_button.setEnabled(self._previewing or idle)
 
     def _invalidate_grid_preview(self, *_):
+        """The stations move: the preview layer and its map selection no longer apply."""
+        if self._grid_preview_layer_id is not None:
+            self.grid_preview_status.setText("Settings changed. Preview availability again to refresh the map.")
         self.grid_preview_status.setToolTip("")
-        self.grid_preview_status.setText("Settings changed. Preview availability again to refresh the map.")
+        self.set_grid_preview_layer(None)
         self.gridPreviewInvalidated.emit()
 
     def _preview_clicked(self):
@@ -611,13 +641,6 @@ class WeatherExtractorDialog(QDialog):
             return
         if not settings["variables"]:
             self._invalid(TAB_GRIDDED, "No climate variables", "Select at least one climate variable.")
-            return
-        if settings["grid_mode"] == "gauges" and not settings["gauges"]:
-            self._invalid(
-                TAB_USGS,
-                "No rain gauges selected",
-                "Check available data in tab 3 or 4 and select precipitation stations before previewing.",
-            )
             return
         if settings["dataset"] == "era5land" and not self.et_tab.confirm_setup("ERA5-Land preview"):
             return
@@ -745,24 +768,35 @@ class WeatherExtractorDialog(QDialog):
 
     def _browse_shapefile(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Select AOI polygon file", "", POLYGON_FILE_FILTER
+            self, "Select AOI polygon file", "", VECTOR_FILE_FILTER
         )
         if path:
             self.shapefile_edit.setText(path)
-            self._load_shapefile(path)
+            self._load_vector(path)
 
-    def _load_shapefile(self, path):
+    def _browse_points(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select a point file", "", VECTOR_FILE_FILTER
+        )
+        if path:
+            self.points_edit.setText(path)
+            self._load_vector(path, points=True)
+
+    def _load_vector(self, path, points=False):
         layer = QgsVectorLayer(path, Path(path).stem, "ogr")
-        if not layer.isValid() or layer.geometryType() != QgsWkbTypes.PolygonGeometry:
-            QMessageBox.warning(self, "Invalid AOI", "Choose a readable polygon file.")
+        wanted = QgsWkbTypes.PointGeometry if points else QgsWkbTypes.PolygonGeometry
+        if not layer.isValid() or layer.geometryType() != wanted:
+            kind = "point" if points else "polygon"
+            QMessageBox.warning(self, "Invalid file", f"Choose a readable {kind} file.")
             return
         if not layer.crs().isValid():
-            QMessageBox.warning(self, "Missing CRS", "The AOI file must have a defined CRS.")
+            QMessageBox.warning(self, "Missing CRS", "The file must have a defined CRS.")
             return
         QgsProject.instance().addMapLayer(layer)
         # Reuse this project layer at run time so the file is not added twice.
         self._loaded_file = (path, layer.id())
-        self._select_polygon_layer(layer, switch_source=False)
+        if not points:
+            self._select_polygon_layer(layer, switch_source=False)
         self.iface.setActiveLayer(layer)
         self.iface.zoomToActiveLayer()
 
@@ -812,7 +846,15 @@ class WeatherExtractorDialog(QDialog):
             policy = QSizePolicy.Preferred if widget is current else QSizePolicy.Ignored
             widget.setSizePolicy(policy, policy)
         self.source_stack.setCurrentWidget(current)
-        self.source_stack.adjustSize()
+        # Let the form lay the page out again (full width, the height of this page only).
+        self.source_stack.updateGeometry()
+        # Points of interest have no area: only the gridded data tab works with them.
+        points = self.aoi_source.currentData() == "points_file"
+        for index in POLYGON_TABS:
+            self.tabs.setTabEnabled(index, not points)
+            self.tabs.setTabToolTip(index, "Needs a polygon area of interest (tab 1)" if points else "")
+        if self.grid_mode.count():
+            self._update_grid_choices()
 
     def _selection_layer(self):
         source = self.aoi_source.currentData()
@@ -855,7 +897,7 @@ class WeatherExtractorDialog(QDialog):
         if not self.subbasin_filter.isChecked():
             self.subbasin_status.setText("")
         elif self._subbasin_layer is None:
-            self.subbasin_status.setText("Load a polygon layer to select sub-basins.")
+            self.subbasin_status.setText("Load a polygon layer to select its polygons.")
         else:
             try:
                 count = len(self._subbasin_layer.selectedFeatureIds())
@@ -880,54 +922,84 @@ class WeatherExtractorDialog(QDialog):
         self._invalidate_grid_preview()
 
     def _update_grid_widgets(self):
-        mode, size = self.grid_mode.currentData()
-        self.block_km.setVisible(mode == "block" and size is None)
+        # The second box, for the size of the custom grid.
+        self.block_km.setVisible(self.grid_mode.currentData() == "block")
+
+    def _update_grid_choices(self):
+        """Grid size choices: the original cell size of the dataset, and the modes the tab 1 input allows."""
+        dataset = GRIDDED_DATASETS[self.dataset.currentData()]
+        points = self.aoi_source.currentData() == "points_file"
+        current = self.grid_mode.currentData()
+        self.grid_mode.blockSignals(True)
+        self.grid_mode.clear()
+        for mode, label in GRID_CHOICES:
+            self.grid_mode.addItem(label.format(cell=dataset["cell"]), mode)
+            # 'Coordinate of interest' needs a point file; the other choices need a polygon area.
+            self.grid_mode.model().item(self.grid_mode.count() - 1).setEnabled((mode == "points") == points)
+        modes = [mode for mode, _ in GRID_CHOICES]
+        if points:
+            wanted = "points"
+        else:
+            wanted = current if current in modes and current != "points" else "single"
+        self.grid_mode.setCurrentIndex(modes.index(wanted))
+        self.grid_mode.blockSignals(False)
+        self.grid_mode.setToolTip("Where the stations go; Custom grid averages the cells in blocks of the size typed")
+        self._update_grid_widgets()
 
     def _update_dataset_widgets(self):
         """Years, grid choices, and variables of the dataset chosen in tab 2."""
         key = self.dataset.currentData()
         QgsSettings().setValue(DATASET_KEY, key)
         dataset = GRIDDED_DATASETS[key]
-        name = dataset["name"]
         for field in (self.start_year, self.end_year):
             field.setMinimum(dataset["first_year"])
         self.start_year.setToolTip(dataset["first_tip"])
         self.block_km.setMinimum(dataset["min_block"])
-        current = self.grid_mode.currentData()
-        self.grid_mode.blockSignals(True)
-        self.grid_mode.clear()
-        self.grid_mode.addItem(f"Original {name} grid ({dataset['cell']})", ("original", None))
-        for size in dataset["blocks"]:
-            self.grid_mode.addItem(f"{size} km grid (mean of {name} cells)", ("block", float(size)))
-        self.grid_mode.addItem(f"Custom grid size (mean of {name} cells)", ("block", None))
-        self.grid_mode.addItem(f"Rain gauges of tabs 3 and 4 (nearest {name} cell)", ("gauges", None))
-        self.grid_mode.addItem("Single station (AOI centroid)", ("single", None))
-        choices = [self.grid_mode.itemData(index) for index in range(self.grid_mode.count())]
-        # Keep the choice; a block size the dataset lacks falls back to its first block size.
-        if current in choices:
-            index = choices.index(current)
-        elif current is not None and current[0] == "block":
-            index = 1
-        else:
-            index = len(choices) - 1
-        self.grid_mode.setCurrentIndex(index)
-        self.grid_mode.blockSignals(False)
-        self.grid_mode.setToolTip(
-            f"Original: one station per {name} cell ({dataset['cell']}); km grids: mean of the cells in "
-            "each block; Rain gauges: the cell of each precipitation station checked in tab 3 or 4; "
-            "Single station: the cell at the AOI centroid (fastest)"
-        )
+        self._update_grid_choices()
         for variable in ERA5_ONLY:
             self.variable_checks[variable].setVisible(key == "era5land")
-        self._update_grid_widgets()
 
+    # -- Stations of the preview layer (tab 2) ------------------------------------
 
-    def rain_gauges(self):
-        """Precipitation stations selected in tabs 3 and 4, for the 'Rain gauges' grid."""
-        return self.usgs_tab.rain_gauges() + self.hidroweb_tab.rain_gauges()
+    def set_grid_preview_layer(self, layer_id):
+        """The preview layer of tab 2; 'Only stations selected on the map' reads its selection."""
+        layer = self._grid_preview_layer()
+        if layer is not None:
+            try:
+                layer.selectionChanged.disconnect(self._update_grid_counter)
+            except (TypeError, RuntimeError):
+                pass
+        self._grid_preview_layer_id = layer_id
+        layer = self._grid_preview_layer()
+        if layer is not None:
+            layer.selectionChanged.connect(self._update_grid_counter)
+        self._update_grid_counter()
+
+    def _grid_preview_layer(self):
+        if not self._grid_preview_layer_id:
+            return None
+        return QgsProject.instance().mapLayer(self._grid_preview_layer_id)
+
+    def grid_selected_stations(self):
+        layer = self._grid_preview_layer()
+        if layer is None:
+            return []
+        return sorted({feature["station"] for feature in layer.selectedFeatures()})
+
+    def _update_grid_counter(self, *_):
+        """Stations the next Run downloads, as the 'Selected' counter of tabs 3 and 4."""
+        layer = self._grid_preview_layer()
+        if layer is None:
+            self.grid_counter.setText("")
+            return
+        total = layer.featureCount()
+        if self.grid_only_selected.isChecked():
+            self.grid_counter.setText(f"Selected: {len(self.grid_selected_stations()):,} of {total:,} station(s)")
+        else:
+            self.grid_counter.setText(f"Selected: {total:,} station(s)")
 
     def get_settings(self):
-        mode, size = self.grid_mode.currentData()
+        mode = self.grid_mode.currentData()
         dataset = self.dataset.currentData()
         source = self.aoi_source.currentData()
         layer_id = self.layer_combo.currentData()
@@ -936,18 +1008,22 @@ class WeatherExtractorDialog(QDialog):
         if self.subbasin_filter.isChecked():
             layer = self._selection_layer()
             selected_subbasins = sorted(layer.selectedFeatureIds()) if layer is not None else []
-        if (
-            source == "shapefile"
-            and self._loaded_file is not None
-            and self._loaded_file[0] == path
+        points_path = self.points_edit.text().strip()
+        loaded = (
+            self._loaded_file is not None
             and QgsProject.instance().mapLayer(self._loaded_file[1]) is not None
-        ):
+        )
+        if source == "shapefile" and loaded and self._loaded_file[0] == path:
             # The browsed file is already a project layer; use it directly.
             source, layer_id = "selected_layer", self._loaded_file[1]
+        elif source == "points_file":
+            # The point layer browsed in this tab, if it is still in the project.
+            layer_id = self._loaded_file[1] if loaded and self._loaded_file[0] == points_path else None
         return {
             "source": source,
             "layer_id": layer_id,
             "shapefile": path,
+            "points_file": points_path,
             "bounds": {
                 "west": self.west_lon.value(),
                 "south": self.south_lat.value(),
@@ -967,8 +1043,11 @@ class WeatherExtractorDialog(QDialog):
             "swat_pcp_step": self.swat_pcp_step.currentData(),
             "timezone": self.timezone.currentData(),
             "grid_mode": mode,
-            "gauges": self.rain_gauges() if mode == "gauges" else [],
-            "block_km": size if size is not None else self.block_km.value(),
+            "block_km": self.block_km.value(),
+            # Filled by the plugin for the point modes (coordinates of interest, polygon centroids).
+            "points": [],
+            # Only the preview stations selected on the map; None means every station.
+            "station_ids": self.grid_selected_stations() if self.grid_only_selected.isChecked() else None,
             "parallel_workers": self.parallel_workers.value(),
             "output_dir": self.output_dir.text().strip(),
             "target_crs": crs_definition(self.target_crs.crs()),
@@ -1003,7 +1082,14 @@ class WeatherExtractorDialog(QDialog):
                 return self._invalid(TAB_AREA, "No file selected", "Please choose a polygon file for the area of interest.")
             if not Path(settings["shapefile"]).exists():
                 return self._invalid(TAB_AREA, "File not found", "The selected polygon file does not exist.")
-            if Path(settings["shapefile"]).suffix.lower() not in POLYGON_FILE_SUFFIXES:
+            if Path(settings["shapefile"]).suffix.lower() not in VECTOR_FILE_SUFFIXES:
+                return self._invalid(TAB_AREA, "Invalid file", "Choose a shapefile, GeoPackage, or GeoJSON file.")
+        elif settings["source"] == "points_file":
+            if not settings["points_file"]:
+                return self._invalid(TAB_AREA, "No file selected", "Please choose a point file with the points of interest.")
+            if not Path(settings["points_file"]).exists():
+                return self._invalid(TAB_AREA, "File not found", "The selected point file does not exist.")
+            if Path(settings["points_file"]).suffix.lower() not in VECTOR_FILE_SUFFIXES:
                 return self._invalid(TAB_AREA, "Invalid file", "Choose a shapefile, GeoPackage, or GeoJSON file.")
         elif settings["source"] == "draw":
             return self._invalid(TAB_AREA, "Draw the area first", "Press 'Draw polygon on map...' and draw the area before continuing.")
@@ -1017,8 +1103,8 @@ class WeatherExtractorDialog(QDialog):
             if not settings["subbasin_feature_ids"]:
                 return self._invalid(
                     TAB_AREA,
-                    "No sub-basins selected",
-                    "Select one or more polygon features on the map, or clear 'Use only polygons selected on the map'.",
+                    "No polygons selected",
+                    "Select one or more polygons on the map, or clear 'Use only polygons selected on the map'.",
                 )
         if not require_output:
             return True
@@ -1075,17 +1161,16 @@ class WeatherExtractorDialog(QDialog):
             return self._invalid(TAB_GRIDDED, "No output selected", "Choose CSV, SWAT+ climate files, or both.")
         if settings["write_csv"] and not settings["timesteps"]:
             return self._invalid(TAB_GRIDDED, "No time step", "Check Daily, Hourly, or both.")
-        if settings["grid_mode"] == "gauges":
-            if self.usgs_tab.inventory is None and self.hidroweb_tab.inventory is None:
+        if settings["station_ids"] is not None:
+            if self._grid_preview_layer() is None:
                 return self._invalid(
-                    TAB_USGS, "Check available data first",
-                    "The rain gauges come from tab 3 or 4: press 'Check available data' there, then run tab 2 again.",
+                    TAB_GRIDDED, "Preview availability first",
+                    "Press 'Preview availability', select stations on the map, then press Run.",
                 )
-            if not settings["gauges"]:
+            if not settings["station_ids"]:
                 return self._invalid(
-                    TAB_USGS if self.usgs_tab.inventory is not None else TAB_HIDROWEB, "No rain gauges selected",
-                    "Keep a precipitation row checked in tab 3 or 4, with stations in the map selection if "
-                    "'Only stations selected on the map' is on.",
+                    TAB_GRIDDED, "No stations selected",
+                    "Select preview stations on the map, or clear 'Only stations selected on the map'.",
                 )
         if settings["dataset"] == "era5land":
             return self.et_tab.confirm_setup("ERA5-Land data")

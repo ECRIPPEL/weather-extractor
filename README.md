@@ -37,9 +37,9 @@ Start in **Setup** to define your area of interest and output settings. Then cho
 
 ### 1. Setup
 
-Define the area of interest using a polygon file, an existing project layer, a shape drawn on the map, or manually entered bounds.
+Define the area of interest using a polygon file, an existing project layer, a shape drawn on the map, or manually entered bounds. For gridded data only, you can instead load a point file with **Load a point of interest**; the USGS Data, HidroWeb Data and Remote Sensing tabs need a polygon area and are turned off.
 
-For a polygon layer containing multiple watersheds or sub-basins, all features are included by default. To process only specific sub-basins, select one or more polygon features in QGIS and enable **Use only polygons selected on the map**. The chosen area is used consistently for previews, availability checks and downloads.
+A polygon layer can hold several areas of interest, such as watersheds or sub-basins. All polygons are included by default. To use only some of them, select them in QGIS and enable **Use only polygons selected on the map** (**Multiple polygons**). The chosen area is used consistently for previews, availability checks and downloads.
 
 Choose the output folder, the coordinate reference system (CRS) for output layers, and the timezone. Timezone settings use local standard time, without daylight saving time. An optional elevation raster supplies elevations for gridded extraction points.
 
@@ -58,14 +58,17 @@ Choose between two datasets:
 
 Both provide precipitation, temperature, solar radiation, humidity and wind from hourly data. The plugin exports daily and/or hourly time series and calculates FAO-56 reference evapotranspiration. ERA5-Land also provides evaporation, runoff and soil moisture.
 
-Click **Preview availability** to display the exact station locations for the selected grid layout, along with the selected date range, variables and source coverage limits. The preview reads grid metadata only and does not download weather data. AORC coverage is limited to the contiguous United States and contributing areas; ERA5-Land is land-only, so some grid cells may have no values.
+Click **Preview availability** to display the exact station locations for the selected grid layout, along with the selected date range, variables and source coverage limits. The preview reads grid metadata only and does not download weather data. AORC coverage is limited to the contiguous United States and contributing areas; ERA5-Land is land-only, so some grid cells may have no values. To download only some stations, select them on the map and enable **Only stations selected on the map**.
 
-Choose how to distribute extraction points:
+Choose how to distribute extraction points (**Grid size**):
 
 - **Original grid:** one point per dataset grid cell.
-- **Grid blocks:** group cells into blocks of a chosen size.
-- **Rain gauge locations:** extract at gauge locations identified in the USGS Data and HidroWeb Data tabs to compare gridded and observed rainfall.
-- **AOI centroid:** extract from a single cell at the centre of the area of interest.
+- **Coordinate of interest:** one point at the cell of each point loaded with **Load a point of interest**.
+- **Centroid of polygons:** one point at the cell of the centroid of each polygon (each area of interest).
+- **Centroid of the area of interest:** one point at the cell at the centre of the whole area of interest.
+- **Custom grid:** the mean of the cells in blocks of the size you type, in km.
+
+Points and polygons are named after a name or id attribute when the layer has one, and otherwise `point_1`, `polygon_1` and so on.
 
 ![Gridded Data](docs/images/gridded_data.png)
 
@@ -101,7 +104,7 @@ Downloads use ANA’s public service, at approximately one series per second, or
 
 ### 5. Remote Sensing
 
-Download monthly actual evapotranspiration estimates averaged over your area of interest through Google Earth Engine:
+Download monthly actual evapotranspiration estimates through Google Earth Engine, averaged over the whole area of interest or over each of its polygons (**Area**: one series per polygon, in a `polygon` column):
 
 | Dataset | Coverage | Spatial resolution | Record begins |
 | --- | --- | --- | --- |

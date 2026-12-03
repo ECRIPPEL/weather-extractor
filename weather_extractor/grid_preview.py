@@ -3,8 +3,7 @@
 from datetime import datetime
 
 from .aorc_processing import VARIABLE_LABELS, build_layout, open_aorc_year
-from .aoi_selection import gauges_in_geometry
-from .era5_processing import Grid, GRID_MARGIN_DEG, PREFIX as ERA5_PREFIX
+from .era5_processing import Grid, GRID_MARGIN_DEG, PREFIX as ERA5_PREFIX, grid_bounds
 
 
 DATASETS = {
@@ -24,14 +23,7 @@ DATASETS = {
 def build_preview(settings, geometry, dataset_opener=None, projection=None):
     """Return the exact station layout used by extraction without reading weather data."""
     dataset = settings.get("dataset", "aorc")
-    gauges = settings.get("gauges") or []
-    excluded_gauges = 0
-    if settings["grid_mode"] == "gauges" and settings.get("subbasin_feature_ids") is not None:
-        selected_gauges = gauges_in_geometry(geometry, gauges)
-        excluded_gauges = len(gauges) - len(selected_gauges)
-        gauges = selected_gauges
-        if not gauges:
-            raise ValueError("None of the selected rain gauges falls inside the selected sub-basin(s).")
+    points = settings.get("points") or []
     if dataset == "aorc":
         opener = dataset_opener or open_aorc_year
         archive = opener(int(settings["start_year"]))
@@ -41,7 +33,7 @@ def build_preview(settings, geometry, dataset_opener=None, projection=None):
                 geometry,
                 settings["grid_mode"],
                 settings.get("block_km"),
-                gauges,
+                points,
                 prefix="aorc",
             )
         finally:
@@ -52,18 +44,13 @@ def build_preview(settings, geometry, dataset_opener=None, projection=None):
         if projection is None:
             raise ValueError("An Earth Engine grid projection is required for an ERA5-Land preview.")
         _, transform = projection
-        bounds = geometry.bounds
-        if settings["grid_mode"] == "gauges" and gauges:
-            lons = [gauge["lon"] for gauge in gauges] + [bounds[0], bounds[2]]
-            lats = [gauge["lat"] for gauge in gauges] + [bounds[1], bounds[3]]
-            bounds = min(lons), min(lats), max(lons), max(lats)
-        grid = Grid(transform, bounds, margin=GRID_MARGIN_DEG)
+        grid = Grid(transform, grid_bounds(geometry, settings["grid_mode"], points), margin=GRID_MARGIN_DEG)
         _, stations, _ = build_layout(
             grid.axes(),
             geometry,
             settings["grid_mode"],
             settings.get("block_km"),
-            gauges,
+            points,
             step=grid.step,
             prefix=ERA5_PREFIX,
         )
@@ -74,7 +61,7 @@ def build_preview(settings, geometry, dataset_opener=None, projection=None):
         "dataset": dataset,
         "stations": stations,
         "headline": headline(settings, len(stations)),
-        "summary": availability_summary(settings, len(stations), excluded_gauges),
+        "summary": availability_summary(settings, len(stations)),
     }
 
 
@@ -85,7 +72,7 @@ def headline(settings, station_count):
     return f"Found {station_count:,} {name} station(s) for {years} (checked {datetime.now():%H:%M}). Hover for details."
 
 
-def availability_summary(settings, station_count, excluded_gauges=0):
+def availability_summary(settings, station_count):
     """Describe the selected period and variables without implying a data download."""
     dataset = DATASETS[settings.get("dataset", "aorc")]
     first_year = int(settings["start_year"])
@@ -98,11 +85,8 @@ def availability_summary(settings, station_count, excluded_gauges=0):
         "Selected variables: " + (", ".join(variables) if variables else "none") + ".",
         f"Preview locations: {station_count:,} extraction station(s). No weather data was downloaded.",
     ]
-    selected_subbasins = settings.get("subbasin_feature_ids")
-    if selected_subbasins is not None:
-        lines.append(f"Selected sub-basins: {len(selected_subbasins):,} polygon(s).")
-    if excluded_gauges:
-        lines.append(
-            f"{excluded_gauges:,} selected rain gauge(s) fall outside the selected sub-basin(s) and are omitted."
-        )
+    selected_polygons = settings.get("subbasin_feature_ids")
+    if selected_polygons is not None:
+        lines.append(f"Selected polygons: {len(selected_polygons):,}.")
+    lines.append("To download only some stations, select them on the map and check 'Only stations selected on the map'.")
     return "\n".join(lines)

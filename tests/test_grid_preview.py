@@ -30,7 +30,7 @@ def settings(**overrides):
         "end_year": 2025,
         "grid_mode": "original",
         "block_km": 10,
-        "gauges": [],
+        "points": [],
         "variables": ["pcp", "tmp"],
     }
     values.update(overrides)
@@ -52,7 +52,7 @@ class GridPreviewTests(unittest.TestCase):
         self.assertEqual(locations, [(-97.0, 30.0), (-97.0 + 2 * STEP, 30.0 + 2 * STEP)])
         self.assertTrue(archive.closed)
 
-    def test_aorc_block_and_gauge_modes_use_the_extraction_layout(self):
+    def test_aorc_block_and_point_modes_use_the_extraction_layout(self):
         archive = FakeArchive()
         area = shapely.box(-97.001, 29.999, -96.98, 30.02)
         block = build_preview(
@@ -63,14 +63,15 @@ class GridPreviewTests(unittest.TestCase):
         self.assertTrue(block["stations"])
         self.assertTrue(all(station["cells"] > 0 for station in block["stations"]))
 
-        gauge = {"site_id": "GHCN-001", "lon": -97.0, "lat": 30.0}
-        result = build_preview(
-            settings(grid_mode="gauges", gauges=[gauge]),
-            area,
-            dataset_opener=lambda _year: archive,
-        )
-        self.assertEqual(len(result["stations"]), 1)
-        self.assertEqual(result["stations"][0]["station"], "aorc_ghcn_001")
+        point = {"site_id": "Gauge 001", "lon": -97.0, "lat": 30.0}
+        for mode in ("points", "centroids"):
+            result = build_preview(
+                settings(grid_mode=mode, points=[point]),
+                area,
+                dataset_opener=lambda _year: archive,
+            )
+            self.assertEqual(len(result["stations"]), 1)
+            self.assertEqual(result["stations"][0]["station"], "aorc_gauge_001")
 
     def test_era5_single_station_uses_the_selected_grid_cell(self):
         result = build_preview(
@@ -83,20 +84,17 @@ class GridPreviewTests(unittest.TestCase):
         self.assertAlmostEqual(station["lat"], -29.7)
         self.assertIn("1950-01-01", result["summary"])
 
-    def test_selected_subbasin_filters_grid_gauge_preview(self):
+    def test_selected_polygons_and_headline(self):
         area = shapely.box(-97.001, 29.999, -96.999, 30.001)
-        gauges = [
-            {"site_id": "inside", "lon": -97.0, "lat": 30.0},
-            {"site_id": "outside", "lon": -97.0 + 2 * STEP, "lat": 30.0 + 2 * STEP},
-        ]
         result = build_preview(
-            settings(grid_mode="gauges", gauges=gauges, subbasin_feature_ids=[10]),
+            settings(grid_mode="single", subbasin_feature_ids=[10]),
             area,
             dataset_opener=lambda _year: FakeArchive(),
         )
         self.assertEqual(len(result["stations"]), 1)
-        self.assertIn("1 selected rain gauge(s)", result["summary"])
-        self.assertIn("Selected sub-basins: 1 polygon(s)", result["summary"])
+        self.assertIn("Selected polygons: 1.", result["summary"])
+        self.assertIn("Only stations selected on the map", result["summary"])
+        self.assertTrue(result["headline"].startswith("Found 1 AORC station(s) for 1979-2025"))
 
     def test_summary_discloses_source_coverage_selection_and_non_download(self):
         summary = availability_summary(

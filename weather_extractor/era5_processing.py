@@ -2,8 +2,8 @@
 
 Earth Engine only samples the ERA5-Land cells of the stations, hour by hour. The values are
 then converted and written like the AORC ones: daily and hourly CSV tables, SWAT+ climate
-files, and FAO-56 reference ET, on the same station layouts (grid, blocks, AOI centroid,
-or the cells of rain gauges).
+files, and FAO-56 reference ET, on the same station layouts (grid, custom blocks, AOI centroid,
+polygon centroids, or coordinates of interest).
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -25,13 +25,15 @@ from .aorc_processing import (
     OutputWriter,
     build_layout,
     has_fixed_offset,
+    POINT_MODES,
+    describe_points,
     output_timesteps,
     run_label,
     sample_elevations,
+    select_stations,
     write_station_locations,
     write_warnings,
 )
-from .aoi_selection import gauges_in_geometry
 from .et_processing import _with_retries, connect
 
 
@@ -68,7 +70,7 @@ YEAR_WORKERS = 4
 HOUR = pd.Timedelta(hours=1)
 GRID_DESCRIPTIONS = {
     "original": "original ERA5-Land grid, one station per 0.1 degree (~9-11 km) cell",
-    "single": "single station, the ERA5-Land cell nearest to the AOI centroid",
+    "single": "centroid of the area of interest, the ERA5-Land cell nearest to it",
 }
 
 
@@ -224,14 +226,27 @@ def station_means(values, cell_of_window, labels, station_count):
 # -- Extraction ------------------------------------------------------------------------
 
 
+def grid_bounds(aoi_geometry, grid_mode, points):
+    """Bounds of the ERA5-Land cells to build: the AOI, and the points of the point modes."""
+    bounds = aoi_geometry.bounds
+    if grid_mode in POINT_MODES and points:
+        lons = [point["lon"] for point in points] + [bounds[0], bounds[2]]
+        lats = [point["lat"] for point in points] + [bounds[1], bounds[3]]
+        bounds = (min(lons), min(lats), max(lons), max(lats))
+    return bounds
+
+
 def describe_grid(settings):
     mode = settings["grid_mode"]
-    if mode == "gauges":
-        return (f"rain gauges, the ERA5-Land cell nearest to each of the {len(settings.get('gauges') or [])} "
-                "gauges selected in the USGS and HidroWeb Data tabs")
-    if mode == "block":
-        return f"{float(settings['block_km']):g} km blocks, each station is the mean of the ERA5-Land cells inside its block"
-    return GRID_DESCRIPTIONS[mode]
+    if mode in POINT_MODES:
+        text = describe_points(settings, "ERA5-Land")
+    elif mode == "block":
+        text = f"{float(settings['block_km']):g} km custom grid, each station is the mean of the ERA5-Land cells inside its block"
+    else:
+        text = GRID_DESCRIPTIONS[mode]
+    if settings.get("station_ids") is not None:
+        text += f"; only the {len(settings['station_ids'])} station(s) selected on the map"
+    return text
 
 
 def extract_era5(settings, aoi_geometry, progress=None, is_canceled=None, ee_module=None,
@@ -272,26 +287,17 @@ def extract_era5(settings, aoi_geometry, progress=None, is_canceled=None, ee_mod
     else:
         crs, transform = projection
 
-    all_gauges = settings.get("gauges") or []
-    gauges = all_gauges
-    excluded_gauges = 0
-    if settings["grid_mode"] == "gauges" and settings.get("subbasin_feature_ids") is not None:
-        gauges = gauges_in_geometry(aoi_geometry, all_gauges)
-        excluded_gauges = len(all_gauges) - len(gauges)
-        if not gauges:
-            raise ValueError("None of the selected rain gauges falls inside the selected sub-basin(s).")
-    bounds = aoi_geometry.bounds
-    if settings["grid_mode"] == "gauges" and gauges:
-        lons = [g["lon"] for g in gauges] + [bounds[0], bounds[2]]
-        lats = [g["lat"] for g in gauges] + [bounds[1], bounds[3]]
-        bounds = (min(lons), min(lats), max(lons), max(lats))
-    grid = Grid(transform, bounds)
+    stations_at = settings.get("points") or []
+    grid = Grid(transform, grid_bounds(aoi_geometry, settings["grid_mode"], stations_at))
     window, stations, labels = build_layout(
-        grid.axes(), aoi_geometry, settings["grid_mode"], settings.get("block_km"), gauges,
+        grid.axes(), aoi_geometry, settings["grid_mode"], settings.get("block_km"), stations_at,
         step=grid.step, prefix=PREFIX,
     )
+    on_grid = len(stations)
+    if settings.get("station_ids") is not None:
+        window, stations, labels = select_stations(window, stations, labels, settings["station_ids"])
     labels = np.asarray(labels)
-    # Cells to sample: each one once, even when gauges share it.
+    # Cells to sample: each one once, even when points share it.
     keys = list(dict.fromkeys(zip(grid.rows[window.lat_indices], grid.cols[window.lon_indices])))
     cell_index = {key: index for index, key in enumerate(keys)}
     cell_of_window = np.array([cell_index[key] for key in zip(grid.rows[window.lat_indices],
@@ -305,13 +311,9 @@ def extract_era5(settings, aoi_geometry, progress=None, is_canceled=None, ee_mod
     for station, elevation in zip(stations, elevations):
         station["elev_m"] = elevation
     warnings = []
-    if excluded_gauges:
-        warnings.append(
-            f"{excluded_gauges} selected rain gauge(s) lie outside the selected sub-basin(s) and were left out."
-        )
-    skipped = len(gauges) - len(stations)
-    if settings["grid_mode"] == "gauges" and skipped:
-        warnings.append(f"{skipped} rain gauge(s) lie outside the ERA5-Land grid and were left out.")
+    skipped = len(stations_at) - on_grid
+    if settings["grid_mode"] in POINT_MODES and skipped:
+        warnings.append(f"{skipped} point(s) lie outside the ERA5-Land grid and were left out.")
     if uncovered:
         warnings.append(f"The elevation raster has no value at {len(uncovered)} station(s); their elevation was written as -99.")
 

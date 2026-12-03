@@ -141,19 +141,28 @@ class Era5Tests(unittest.TestCase):
         daily = pd.read_csv(self.output / "era5_50km_001_daily.csv")
         self.assertAlmostEqual(daily["pcp_mm"].iloc[3], 24.0, places=4)
 
-    def test_rain_gauges_share_cells(self):
-        gauges = [
-            {"site_id": "ANA-2953001", "lon": -53.81, "lat": -29.71},
-            {"site_id": "ANA-2953002", "lon": -53.79, "lat": -29.69},  # same cell
-            {"site_id": "GHCN-USC1", "lon": -53.31, "lat": -29.21},  # outside the AOI box
+    def test_points_share_cells(self):
+        points = [
+            {"site_id": "Santa Maria", "lon": -53.81, "lat": -29.71},
+            {"site_id": "point_2", "lon": -53.79, "lat": -29.69},  # same cell
+            {"site_id": "far", "lon": -53.31, "lat": -29.21},  # outside the AOI box
         ]
-        result, fetcher = self.run_era5(grid_mode="gauges", gauges=gauges, variables=["pcp"], write_swat=False)
+        result, fetcher = self.run_era5(grid_mode="points", points=points, variables=["pcp"], write_swat=False)
         self.assertEqual(result["station_count"], 3)
-        self.assertEqual(fetcher.requests[0][0], 2, "two cells for three gauges")
+        self.assertEqual(fetcher.requests[0][0], 2, "two cells for three points")
         locations = pd.read_csv(self.output / "station_locations.csv")
-        self.assertEqual(locations["site_id"].tolist(), ["ANA-2953001", "ANA-2953002", "GHCN-USC1"])
-        first = pd.read_csv(self.output / "era5_ana_2953001_daily.csv")
-        self.assertEqual(first["site_id"].unique().tolist(), ["ANA-2953001"])
+        self.assertEqual(locations["site_id"].tolist(), ["Santa Maria", "point_2", "far"])
+        first = pd.read_csv(self.output / "era5_santa_maria_daily.csv")
+        self.assertEqual(first["site_id"].unique().tolist(), ["Santa Maria"])
+
+    def test_only_selected_stations_are_requested(self):
+        area = shapely.box(-53.96, -29.86, -53.54, -29.44)  # 16 cells
+        result, fetcher = self.run_era5(area=area, grid_mode="original", variables=["pcp"],
+                                        station_ids=["era5_003", "era5_010"])
+        self.assertEqual(result["station_count"], 2)
+        self.assertEqual(sum(count for count, *_ in fetcher.requests), 2, "only the two selected cells")
+        self.assertEqual(sorted(p.name for p in self.output.glob("era5_*_daily.csv")),
+                         ["era5_003_daily.csv", "era5_010_daily.csv"])
 
     def test_sea_cells_are_blank(self):
         sea = shapely.box(-53.46, -29.74, -53.36, -29.66)

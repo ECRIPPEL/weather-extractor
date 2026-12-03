@@ -12,7 +12,6 @@ import numpy as np
 import pandas as pd
 import shapely
 
-from .aoi_selection import gauges_in_geometry
 from .usgs_catalog import site_stem
 
 
@@ -126,6 +125,11 @@ def has_fixed_offset(timezone, years):
 # ---------------------------------------------------------------------------
 
 
+# Grid modes with one station per point: coordinates of interest (tab 1 point file)
+# and polygon centroids. The plugin passes the points as settings["points"].
+POINT_MODES = ("points", "centroids")
+
+
 class GridWindow:
     """AORC cells used by the stations, as archive row/column indices."""
 
@@ -167,7 +171,7 @@ def grid_window(dataset, geometry):
         raise ValueError(OUTSIDE_GRID_MESSAGE)
     raise ValueError(
         "No grid-cell centers fall inside the AOI. Enlarge the AOI, choose "
-        "'Single station (AOI centroid)', or check its coordinate reference system."
+        "'Centroid of the area of interest', or check its coordinate reference system."
     )
 
 
@@ -189,34 +193,48 @@ def centroid_window(dataset, geometry, step=GRID_STEP_DEG):
     )
 
 
-def gauge_window(dataset, gauges, step=GRID_STEP_DEG):
-    """The grid cell nearest to each gauge; gauges off the grid are left out.
+def point_window(dataset, points, step=GRID_STEP_DEG):
+    """The grid cell nearest to each point; points off the grid are left out.
 
-    Gauges in the same cell share it, so a cell can appear more than once.
+    Points in the same cell share it, so a cell can appear more than once.
     """
     latitudes = dataset.latitude.values
     longitudes = dataset.longitude.values
     half = step / 2.0
     kept, lat_indices, lon_indices = [], [], []
-    for gauge in gauges:
-        lon, lat = float(gauge["lon"]), float(gauge["lat"])
+    for point in points:
+        lon, lat = float(point["lon"]), float(point["lat"])
         if not (
             latitudes.min() - half <= lat <= latitudes.max() + half
             and longitudes.min() - half <= lon <= longitudes.max() + half
         ):
             continue
-        kept.append(gauge)
+        kept.append(point)
         lat_indices.append(int(np.argmin(np.abs(latitudes - lat))))
         lon_indices.append(int(np.argmin(np.abs(longitudes - lon))))
     if not kept:
-        raise ValueError(
-            "None of the rain gauges selected in the USGS or HidroWeb Data tab lies on the grid."
-        )
+        raise ValueError("None of the points lies on the grid of this dataset.")
     return GridWindow(lat_indices, lon_indices, longitudes[lon_indices], latitudes[lat_indices]), kept
 
 
-def gauge_station_name(site_id, prefix="aorc"):
+def point_station_name(site_id, prefix="aorc"):
     return f"{prefix}_{site_stem(site_id)}"
+
+
+def select_stations(window, stations, labels, names):
+    """Keep only the stations named in ``names`` (those selected on the map) and their cells."""
+    wanted = set(names)
+    keep = np.array([station["station"] in wanted for station in stations], dtype=bool)
+    if not keep.any():
+        raise ValueError(
+            "None of the stations selected on the map belongs to this grid. Press 'Preview availability' "
+            "again and select the stations, or clear 'Only stations selected on the map'."
+        )
+    labels = np.asarray(labels)
+    cells = keep[labels]
+    renumber = np.cumsum(keep) - 1
+    window = GridWindow(window.lat_indices[cells], window.lon_indices[cells], window.lons[cells], window.lats[cells])
+    return window, [station for station, kept in zip(stations, keep) if kept], renumber[labels[cells]]
 
 
 def _location_in(geometry):
@@ -230,27 +248,28 @@ def _station_name(prefix, index, count):
     return f"{prefix}{index:0{max(3, len(str(count)))}d}"
 
 
-def build_layout(dataset, geometry, grid_mode, block_km=None, gauges=None, step=GRID_STEP_DEG, prefix="aorc"):
+def build_layout(dataset, geometry, grid_mode, block_km=None, points=None, step=GRID_STEP_DEG, prefix="aorc"):
     """Group AOI cells into stations.
 
     Returns the grid cells used, the station records, and one station index per
-    cell (``labels``). The "gauges" mode makes one station per rain gauge
-    (``gauges``: site_id, lon, lat), on the cell nearest to it. ``step`` is the cell
-    size in degrees and ``prefix`` starts the station names.
+    cell (``labels``). The point modes ("points": coordinates of interest;
+    "centroids": polygon centroids) make one station per point (``points``:
+    site_id, lon, lat), on the cell nearest to it. ``step`` is the cell size in
+    degrees and ``prefix`` starts the station names.
     """
     half = step / 2.0
-    if grid_mode == "gauges":
-        window, kept = gauge_window(dataset, gauges or [], step)
+    if grid_mode in POINT_MODES:
+        window, kept = point_window(dataset, points or [], step)
         stations = [
             {
-                "station": gauge_station_name(gauge["site_id"], prefix),
-                "site_id": gauge["site_id"],
+                "station": point_station_name(point["site_id"], prefix),
+                "site_id": point["site_id"],
                 "lon": float(lon),
                 "lat": float(lat),
                 "cells": 1,
                 "area": shapely.box(lon - half, lat - half, lon + half, lat + half),
             }
-            for gauge, lon, lat in zip(kept, window.lons, window.lats)
+            for point, lon, lat in zip(kept, window.lons, window.lats)
         ]
         return window, stations, np.arange(len(stations))
     if grid_mode == "single":
@@ -1131,7 +1150,7 @@ def write_station_locations(stations, output_dir, target_crs=None, prefix="aorc"
         point.Transform(transform)
         points.append(point)
 
-    gauges = any("site_id" in station for station in stations)
+    has_points = any("site_id" in station for station in stations)
     locations = pd.DataFrame(
         {
             "station": [station["station"] for station in stations],
@@ -1143,8 +1162,8 @@ def write_station_locations(stations, output_dir, target_crs=None, prefix="aorc"
             f"{prefix}_cells": [station["cells"] for station in stations],
         }
     )
-    if gauges:
-        # The rain gauge of each station, as in the USGS Data tables.
+    if has_points:
+        # The point (coordinate of interest or polygon) of each station.
         locations["site_id"] = [station.get("site_id", "") for station in stations]
     locations.to_csv(output_dir / "station_locations.csv", index=False)
 
@@ -1170,7 +1189,7 @@ def write_station_locations(stations, output_dir, target_crs=None, prefix="aorc"
         for name in ("latitude", "longitude", "elev_m"):
             layer.CreateField(ogr.FieldDefn(name, ogr.OFTReal))
         layer.CreateField(ogr.FieldDefn(f"{prefix}_cells", ogr.OFTInteger))
-        if gauges:
+        if has_points:
             layer.CreateField(ogr.FieldDefn("site_id", ogr.OFTString))
 
     for station, point in zip(stations, points):
@@ -1185,7 +1204,7 @@ def write_station_locations(stations, output_dir, target_crs=None, prefix="aorc"
             feature.SetField("longitude", station["lon"])
             feature.SetField("elev_m", station["elev_m"])
             feature.SetField(f"{prefix}_cells", int(station["cells"]))
-            if gauges:
+            if has_points:
                 feature.SetField("site_id", station.get("site_id", ""))
             feature.SetGeometry(geometry)
             layer.CreateFeature(feature)
@@ -1201,22 +1220,31 @@ def write_station_locations(stations, output_dir, target_crs=None, prefix="aorc"
 
 GRID_DESCRIPTIONS = {
     "original": "original AORC grid, one station per 30 arc-second (~800 m) cell",
-    "single": "single station, the AORC cell nearest to the AOI centroid",
+    "single": "centroid of the area of interest, the AORC cell nearest to it",
 }
 
 
+def describe_points(settings, name):
+    """Run README text of the point modes ('points': coordinates of interest; 'centroids')."""
+    count = len(settings.get("points") or [])
+    if settings["grid_mode"] == "points":
+        return f"coordinates of interest, the {name} cell nearest to each of the {count} point(s)"
+    return f"centroids of polygons, the {name} cell nearest to the centroid of each of the {count} polygon(s)"
+
+
 def describe_grid(settings):
-    if settings["grid_mode"] == "gauges":
-        return (
-            f"rain gauges, the AORC cell nearest to each of the {len(settings.get('gauges') or [])} "
-            "gauges selected in the USGS Data tab"
-        )
-    if settings["grid_mode"] == "block":
-        return (
-            f"{float(settings['block_km']):g} km blocks, each station is the mean "
+    if settings["grid_mode"] in POINT_MODES:
+        text = describe_points(settings, "AORC")
+    elif settings["grid_mode"] == "block":
+        text = (
+            f"{float(settings['block_km']):g} km custom grid, each station is the mean "
             "of the AORC cells inside its block"
         )
-    return GRID_DESCRIPTIONS[settings["grid_mode"]]
+    else:
+        text = GRID_DESCRIPTIONS[settings["grid_mode"]]
+    if settings.get("station_ids") is not None:
+        text += f"; only the {len(settings['station_ids'])} station(s) selected on the map"
+    return text
 
 
 def extract_aorc(
@@ -1262,15 +1290,7 @@ def extract_aorc(
     if progress:
         progress(0.0, "Connecting to the AORC archive on AWS and building stations...")
 
-    all_gauges = settings.get("gauges") or []
-    gauges = all_gauges
-    excluded_gauges = 0
-    if settings["grid_mode"] == "gauges" and settings.get("subbasin_feature_ids") is not None:
-        gauges = gauges_in_geometry(aoi_geometry, all_gauges)
-        excluded_gauges = len(all_gauges) - len(gauges)
-        if not gauges:
-            raise ValueError("None of the selected rain gauges falls inside the selected sub-basin(s).")
-
+    points = settings.get("points") or []
     first_dataset = dataset_opener(start_year)
     try:
         window, stations, labels = build_layout(
@@ -1278,26 +1298,25 @@ def extract_aorc(
             aoi_geometry,
             settings["grid_mode"],
             settings.get("block_km"),
-            gauges,
+            points,
         )
         chunks = _chunk_shape(first_dataset, archive_variables(variables)[0])
     finally:
         close = getattr(first_dataset, "close", None)
         if close:
             close()
+    on_grid = len(stations)
+    if settings.get("station_ids") is not None:
+        window, stations, labels = select_stations(window, stations, labels, settings["station_ids"])
     layout = _Layout(window, stations, labels, chunks)
 
     elevations, uncovered = sample_elevations(stations, settings.get("dem_path", ""))
     for station, elevation in zip(stations, elevations):
         station["elev_m"] = elevation
     warnings = []
-    if excluded_gauges:
-        warnings.append(
-            f"{excluded_gauges} selected rain gauge(s) lie outside the selected sub-basin(s) and were left out."
-        )
-    skipped = len(gauges) - len(stations)
-    if settings["grid_mode"] == "gauges" and skipped:
-        warnings.append(f"{skipped} rain gauge(s) lie outside the AORC grid and were left out.")
+    skipped = len(points) - on_grid
+    if settings["grid_mode"] in POINT_MODES and skipped:
+        warnings.append(f"{skipped} point(s) lie outside the AORC grid and were left out.")
     if uncovered:
         warnings.append(
             f"The elevation raster has no value at {len(uncovered)} station(s); "
@@ -1403,8 +1422,8 @@ def extract_aorc(
         "- Daily values cover local civil days: precipitation and solar radiation are sums, "
         "maximum/minimum temperature come from hourly values, humidity and wind are means.",
         "- Block values are the mean of the AORC cells they contain; the single station "
-        "uses the AORC cell nearest to the AOI centroid; rain-gauge stations use the AORC cell "
-        "nearest to each gauge, named in the site_id column as in the Observed Data files.",
+        "uses the AORC cell nearest to the AOI centroid; coordinate-of-interest and polygon-centroid "
+        "stations use the AORC cell nearest to each point, named in the site_id column.",
         "- Daily and hourly CSV files of a station come from the same hourly values, so they "
         "can be compared directly.",
         "- Relative humidity is derived from specific humidity, surface pressure and "
