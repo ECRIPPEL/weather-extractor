@@ -64,7 +64,7 @@ GRID_CHOICES = [
     ("block", "Custom grid"),
 ]
 TAB_TITLES = ["1. Setup", "2. Gridded Data", "3. USGS Data", "4. HidroWeb Data", "5. Remote Sensing"]
-# Shown above the tabs; short enough for two lines, so the window keeps its height.
+# Tooltips of the tab titles: what each tab downloads.
 TAB_DESCRIPTIONS = [
     "Define the area of interest, output folder, timezone, and parallel processing first, then "
     "choose the data in the other tabs. The elevation raster is optional.",
@@ -163,12 +163,6 @@ class WeatherExtractorDialog(QDialog):
         self.setMinimumWidth(540)
 
         layout = QVBoxLayout(self)
-        # Describes the data of the selected tab.
-        self.introduction = QLabel(TAB_DESCRIPTIONS[TAB_AREA])
-        self.introduction.setWordWrap(True)
-        # Two lines, fixed: Qt otherwise sizes the window for an estimated three lines.
-        self.introduction.setFixedHeight(2 * self.introduction.fontMetrics().lineSpacing() + 2)
-        layout.addWidget(self.introduction)
 
         aoi_group = QGroupBox("Area of interest (required)")
         aoi_form = QFormLayout(aoi_group)
@@ -513,7 +507,8 @@ class WeatherExtractorDialog(QDialog):
         titles = sum(bar.tabSizeHint(i).width() for i in range(bar.count()))
         margins = layout.contentsMargins()
         self.setMinimumWidth(max(540, titles + margins.left() + margins.right() + 4))
-        self.tabs.currentChanged.connect(lambda index: self.introduction.setText(TAB_DESCRIPTIONS[index]))
+        for index, description in enumerate(TAB_DESCRIPTIONS):
+            self.tabs.setTabToolTip(index, description)
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.Close)
         self.buttons.rejected.connect(self.reject)
@@ -852,7 +847,8 @@ class WeatherExtractorDialog(QDialog):
         points = self.aoi_source.currentData() == "points_file"
         for index in POLYGON_TABS:
             self.tabs.setTabEnabled(index, not points)
-            self.tabs.setTabToolTip(index, "Needs a polygon area of interest (tab 1)" if points else "")
+            note = "\nNeeds a polygon area of interest (tab 1)." if points else ""
+            self.tabs.setTabToolTip(index, TAB_DESCRIPTIONS[index] + note)
         if self.grid_mode.count():
             self._update_grid_choices()
 
