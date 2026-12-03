@@ -112,8 +112,7 @@ def install(target=None, progress=None, is_canceled=None, popen=subprocess.Popen
         if code:
             tail = "\n".join(output.strip().splitlines()[-8:])
             raise RuntimeError(
-                "pip could not install Weather Extractor dependencies for NOAA AORC. Check the internet connection "
-                f"(some networks block pypi.org), then press Run again.\n\n{tail}"
+                f"Check the internet connection (some networks block pypi.org) and try again.\n\n{tail}"
             )
     if str(target) not in sys.path:
         sys.path.append(str(target))

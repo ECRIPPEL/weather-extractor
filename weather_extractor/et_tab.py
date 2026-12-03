@@ -25,7 +25,7 @@ from .et_processing import FIRST_YEAR, MODIS, OPENET, has_credentials, stored_pr
 
 
 PROJECT_KEY = "weather_extractor/ee_project"
-CHECK_HINT = "Press 'Check available data' to see the polygons with ET data on the map."
+CHECK_HINT = "Press 'Check available data' to see a point for each polygon on the map."
 REGISTER_URL = "https://code.earthengine.google.com/register"
 
 

@@ -2,7 +2,7 @@
 name=Weather Extractor
 qgisMinimumVersion=3.40
 description=Download weather and water data for your study area, directly in QGIS.
-version=2.5.1
+version=2.5.2
 author=Weather Extractor contributors
 email=elzonrippel@gmail.com
 about=Select your area and period, check data availability, and download the data you need.
@@ -21,4 +21,4 @@ tracker=https://github.com/ECRIPPEL/weather-extractor/issues
 icon=icon.svg
 experimental=False
 deprecated=False
-changelog=2.5.1 - 2026-12-03
+changelog=2.5.2 - 2026-12-03

@@ -542,12 +542,8 @@ class UsgsTab(QWidget):
         requests = estimate_requests(self.inventory, settings)
         box = QMessageBox(
             QMessageBox.Information,
-            "USGS data download",
-            f"This request needs about {requests:,} download(s) from USGS, EPA, and NOAA services\n"
-            "and may take a while to finish.\n\n"
-            "For a faster run, use a free USGS Water Data API key:\n"
-            f"{SIGNUP_URL}\n\n"
-            "Paste it in the 'API key' field of this tab.",
+            "Large download",
+            f"About {requests:,} downloads; this may take a while. A free API key makes it faster.",
             parent=self,
         )
         run = box.addButton("Run anyway", QMessageBox.AcceptRole)

@@ -526,7 +526,7 @@ def extract_et(settings, aoi_geometry, progress=None, is_canceled=None, ee_modul
         "output_dir": output_dir,
         "monthly": monthly_path,
         "annual": annual_path,
-        "months": len(table),
+        "months": len(tables[0]),
         "polygons": len(regions) if polygons else 0,
         "warnings": warnings,
         "warnings_file": warnings_file,

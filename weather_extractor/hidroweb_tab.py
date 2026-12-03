@@ -306,8 +306,8 @@ class HidrowebTab(QWidget):
             return True
         answer = QMessageBox.question(
             self,
-            "HidroWeb download",
-            f"This request needs about {requests:,} downloads from ANA and may take a while.\n\nContinue?",
+            "Large download",
+            f"About {requests:,} downloads from ANA; this may take a while. Continue?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.Yes,
         )

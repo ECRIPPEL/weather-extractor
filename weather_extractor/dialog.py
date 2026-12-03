@@ -79,6 +79,10 @@ TAB_DESCRIPTIONS = [
 ]
 DEFAULT_TIMEZONE = "Etc/GMT+6"
 PARALLEL_KEY = "weather_extractor/parallel_workers"
+# Files of each Run, to ask before replacing them: the subfolder of tabs 3 to 5, and what the
+# gridded tab writes in the output folder itself (plus its aorc_* and era5_* files).
+TAB_OUTPUT_FOLDERS = {"usgs": "usgs_water_data", "hidroweb": "hidroweb_data", "et": "evapotranspiration"}
+GRIDDED_OUTPUTS = ("station_locations.csv", "weather_statistics.csv", "swatplus_weather")
 DATASET_KEY = "weather_extractor/gridded_dataset"
 GRID_PREVIEW_HINT = "Press 'Check available data' to see the stations on the map."
 # Gridded datasets of tab 2: combo label, first year, name, cell size, and the smallest
@@ -186,17 +190,15 @@ class WeatherExtractorDialog(QDialog):
         self.aoi_source.setToolTip("The area of interest, or points of interest (gridded data only)")
 
         self.layer_combo = QComboBox()
-        self.layer_combo.addItem("Select a polygon layer", None)
-        for layer in QgsProject.instance().mapLayers().values():
-            if (
-                layer.isValid()
-                and layer.type() == QgsMapLayer.VectorLayer
-                and layer.geometryType() == QgsWkbTypes.PolygonGeometry
-            ):
-                self.layer_combo.addItem(layer.name(), layer.id())
+        self._refresh_layer_combo()
         self.layer_combo.setToolTip(
             "It can be a mask layer that defines the area of interest"
         )
+        # Layers added to or removed from the project while the window is open.
+        project = QgsProject.instance()
+        project.layersAdded.connect(self._refresh_layer_combo)
+        project.layersRemoved.connect(self._refresh_layer_combo)
+        self.finished.connect(self._stop_following_layers)
 
         self.shapefile_edit = QLineEdit()
         self.shapefile_edit.setPlaceholderText("Select a polygon file (.shp, .gpkg, .geojson)")
@@ -644,10 +646,10 @@ class WeatherExtractorDialog(QDialog):
             return
         settings = self.get_settings()
         if settings["start_year"] > settings["end_year"]:
-            self._invalid(TAB_GRIDDED, "Invalid year range", "The start year must be on or before the end year.")
+            self._invalid(TAB_GRIDDED, "Invalid year range", "The first year must be on or before the last year.")
             return
         if not settings["variables"]:
-            self._invalid(TAB_GRIDDED, "No climate variables", "Select at least one climate variable.")
+            self._invalid(TAB_GRIDDED, "No climate variables", "Select at least one variable.")
             return
         if settings["dataset"] == "era5land" and not self.et_tab.confirm_setup(
             "ERA5-Land data", action="Check available data"
@@ -693,10 +695,30 @@ class WeatherExtractorDialog(QDialog):
             valid = self.validate_area() and self.validate_et()
         else:
             valid = self.validate()
-        if not valid:
+        if not valid or not self._confirm_replace(kind):
             return
         self.set_running(True, kind)
         self.extractionRequested.emit(dict(self.get_settings(), kind=kind))
+
+    def _confirm_replace(self, kind):
+        """Before a run that would overwrite the files of an earlier one, ask."""
+        folder = Path(self.output_dir.text().strip())
+        if not folder.is_dir():
+            return True
+        if kind in TAB_OUTPUT_FOLDERS:
+            target = folder / TAB_OUTPUT_FOLDERS[kind]
+            existing = target.is_dir() and any(target.iterdir())
+        else:
+            existing = any((folder / name).exists() for name in GRIDDED_OUTPUTS) or any(
+                next(folder.glob(pattern), None) is not None for pattern in ("aorc_*", "era5_*")
+            )
+        if not existing:
+            return True
+        answer = QMessageBox.question(
+            self, "Files already exist", "Replace the files in the destination?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        )
+        return answer == QMessageBox.Yes
 
     def set_running(self, running, kind=None):
         self._running = running
@@ -821,7 +843,7 @@ class WeatherExtractorDialog(QDialog):
         wanted = QgsWkbTypes.PointGeometry if points else QgsWkbTypes.PolygonGeometry
         if not layer.isValid() or layer.geometryType() != wanted:
             kind = "point" if points else "polygon"
-            QMessageBox.warning(self, "Invalid file", f"Choose a readable {kind} file.")
+            QMessageBox.warning(self, "Invalid file", f"QGIS could not read this {kind} file.")
             return
         if not layer.crs().isValid():
             QMessageBox.warning(self, "Missing CRS", "The file must have a defined CRS.")
@@ -833,6 +855,33 @@ class WeatherExtractorDialog(QDialog):
             self._select_polygon_layer(layer, switch_source=False)
         self.iface.setActiveLayer(layer)
         self.iface.zoomToActiveLayer()
+
+    def _refresh_layer_combo(self, *_):
+        """The polygon layers of the project, kept current; the chosen layer stays chosen."""
+        current = self.layer_combo.currentData()
+        self.layer_combo.blockSignals(True)
+        self.layer_combo.clear()
+        self.layer_combo.addItem("Select a polygon layer", None)
+        for layer in QgsProject.instance().mapLayers().values():
+            if (
+                layer.isValid()
+                and layer.type() == QgsMapLayer.VectorLayer
+                and layer.geometryType() == QgsWkbTypes.PolygonGeometry
+            ):
+                self.layer_combo.addItem(layer.name(), layer.id())
+        self.layer_combo.setCurrentIndex(max(0, self.layer_combo.findData(current)))
+        self.layer_combo.blockSignals(False)
+        # The chosen layer was removed: the area and the last checks change with it.
+        if self.layer_combo.currentData() != current:
+            self.layer_combo.currentIndexChanged.emit(self.layer_combo.currentIndex())
+
+    def _stop_following_layers(self, *_):
+        project = QgsProject.instance()
+        for signal in (project.layersAdded, project.layersRemoved):
+            try:
+                signal.disconnect(self._refresh_layer_combo)
+            except (TypeError, RuntimeError):
+                pass
 
     def _select_polygon_layer(self, layer, switch_source=True):
         index = self.layer_combo.findData(layer.id())
@@ -1116,14 +1165,14 @@ class WeatherExtractorDialog(QDialog):
             if not settings["shapefile"]:
                 return self._invalid(TAB_AREA, "No file selected", "Please choose a polygon file for the area of interest.")
             if not Path(settings["shapefile"]).exists():
-                return self._invalid(TAB_AREA, "File not found", "The selected polygon file does not exist.")
+                return self._invalid(TAB_AREA, "File not found", "The file does not exist.")
             if Path(settings["shapefile"]).suffix.lower() not in VECTOR_FILE_SUFFIXES:
                 return self._invalid(TAB_AREA, "Invalid file", "Choose a shapefile, GeoPackage, or GeoJSON file.")
         elif settings["source"] == "points_file":
             if not settings["points_file"]:
                 return self._invalid(TAB_AREA, "No file selected", "Please choose a point file with the points of interest.")
             if not Path(settings["points_file"]).exists():
-                return self._invalid(TAB_AREA, "File not found", "The selected point file does not exist.")
+                return self._invalid(TAB_AREA, "File not found", "The file does not exist.")
             if Path(settings["points_file"]).suffix.lower() not in VECTOR_FILE_SUFFIXES:
                 return self._invalid(TAB_AREA, "Invalid file", "Choose a shapefile, GeoPackage, or GeoJSON file.")
         elif settings["source"] == "draw":
@@ -1139,19 +1188,19 @@ class WeatherExtractorDialog(QDialog):
                 return self._invalid(
                     TAB_AREA,
                     "No polygons selected",
-                    "Select one or more polygons on the map, or clear 'Use only polygons selected on the map'.",
+                    "Select polygons on the map, or clear 'Use only polygons selected on the map'.",
                 )
         if not require_output:
             return True
         if settings["dem_path"] and not Path(settings["dem_path"]).is_file():
-            return self._invalid(TAB_AREA, "DEM not found", "The selected elevation raster does not exist.")
+            return self._invalid(TAB_AREA, "Elevation raster not found", "The file does not exist.")
         if not settings["output_dir"]:
             return self._invalid(TAB_AREA, "No output folder", "Please choose an output folder.")
         output_path = Path(settings["output_dir"])
         if output_path.exists() and not output_path.is_dir():
-            return self._invalid(TAB_AREA, "Invalid output folder", "The output path exists and is not a folder.")
+            return self._invalid(TAB_AREA, "Invalid output folder", "This path is a file, not a folder.")
         if not output_path.exists() and not output_path.parent.is_dir():
-            return self._invalid(TAB_AREA, "Invalid output folder", "Choose a folder whose parent directory exists.")
+            return self._invalid(TAB_AREA, "Invalid output folder", "The parent folder does not exist.")
         if not self.target_crs.crs().isValid():
             return self._invalid(TAB_AREA, "Invalid CRS", "Choose a target coordinate reference system.")
         return True
@@ -1160,15 +1209,15 @@ class WeatherExtractorDialog(QDialog):
         """Checks for tab 3 (USGS data) or tab 4 (HidroWeb data)."""
         tab, index, _ = self.observed_tabs[kind]
         if tab.inventory is None:
-            return self._invalid(index, "Check available data first", "Press 'Check available data' before downloading.")
+            return self._invalid(index, "Check available data first", "Press 'Check available data' first.")
         if not tab.selection():
-            return self._invalid(index, "Nothing selected", "Check at least one available box.")
+            return self._invalid(index, "Nothing selected", "Check at least one dataset.")
         settings = tab.get_settings()
         if settings["site_ids"] is not None and not settings["site_ids"]:
             return self._invalid(
                 index,
                 "No stations selected",
-                "Select preview points on the map, or clear 'Only stations selected on the map'.",
+                "Select stations on the map using \"Select Features\" tool, or clear 'Only stations selected on the map'.",
             )
         return True
 
@@ -1183,12 +1232,12 @@ class WeatherExtractorDialog(QDialog):
             if not self.et_tab.has_check():
                 return self._invalid(
                     TAB_ET, "Check available data first",
-                    "Press 'Check available data', select polygons on the map, then press Run.",
+                    "Press 'Check available data' first.",
                 )
             if not settings["polygon_names"]:
                 return self._invalid(
                     TAB_ET, "No polygons selected",
-                    "Select polygons of the check layer on the map, or clear 'Only polygons selected on the map'.",
+                    "Select polygons on the map using \"Select Features\" tool, or clear 'Only polygons selected on the map'.",
                 )
         return self.et_tab.confirm_setup()
 
@@ -1196,13 +1245,13 @@ class WeatherExtractorDialog(QDialog):
         """Checks for tab 2 (gridded weather); ERA5-Land also needs the Earth Engine setup."""
         settings = self.get_settings()
         if settings["start_year"] > settings["end_year"]:
-            return self._invalid(TAB_GRIDDED, "Invalid year range", "The start year must be less than or equal to the end year.")
+            return self._invalid(TAB_GRIDDED, "Invalid year range", "The first year must be on or before the last year.")
         try:
             ZoneInfo(settings["timezone"])
         except Exception:
             return self._invalid(TAB_AREA, "Timezone data unavailable", "The timezone database could not be loaded. Reinstall the plugin ZIP.")
         if not settings["variables"]:
-            return self._invalid(TAB_GRIDDED, "No climate variables", "Select at least one climate variable.")
+            return self._invalid(TAB_GRIDDED, "No climate variables", "Select at least one variable.")
         if not settings["write_csv"] and not settings["write_swat"]:
             return self._invalid(TAB_GRIDDED, "No output selected", "Choose CSV, SWAT+ climate files, or both.")
         if settings["write_csv"] and not settings["timesteps"]:
@@ -1216,7 +1265,7 @@ class WeatherExtractorDialog(QDialog):
             if not settings["station_ids"]:
                 return self._invalid(
                     TAB_GRIDDED, "No stations selected",
-                    "Select preview stations on the map, or clear 'Only stations selected on the map'.",
+                    "Select points on the map using \"Select Features\" tool, or clear 'Only stations selected on the map'.",
                 )
         if settings["dataset"] == "era5land":
             return self.et_tab.confirm_setup("ERA5-Land data")

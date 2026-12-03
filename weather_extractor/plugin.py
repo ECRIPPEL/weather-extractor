@@ -52,11 +52,11 @@ GRID_PREVIEW_GROUP = "Gridded data (preview)"
 ET_CHECK_GROUP = "Evapotranspiration (preview)"
 # Name of the single region of tab 5 when the whole area of interest is one series.
 WHOLE_AREA = "area of interest"
-# Tab 5 check layer: ET data per polygon -> (legend label, fill color with transparency).
+# Tab 5 check layer, one point at the centroid of each polygon: ET data -> (legend label, color).
 ET_DATA_STYLES = {
-    "all": ("Data for every product", "51,160,44,90"),
-    "some": ("Data for some products", "255,127,0,90"),
-    "none": ("No data", "150,150,150,90"),
+    "all": ("Data for every product", "51,160,44"),
+    "some": ("Data for some products", "255,127,0"),
+    "none": ("No data", "150,150,150"),
 }
 # Tab 2 grid modes with one station per point (as aorc_processing.POINT_MODES).
 POINT_MODES = ("points", "centroids")
@@ -242,10 +242,8 @@ class WeatherExtractorPlugin:
         if estimate > LARGE_STATION_COUNT:
             answer = QMessageBox.question(
                 self.iface.mainWindow(),
-                "Many stations to check",
-                f"This grid layout may add about {estimate:,} points to the map. "
-                "The check does not download weather data, but a large point layer may take "
-                "time and memory to display.\n\nContinue?",
+                "Many stations",
+                f"About {estimate:,} stations will be added to the map. Continue?",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
             )
@@ -338,9 +336,7 @@ class WeatherExtractorPlugin:
             answer = QMessageBox.question(
                 self.iface.mainWindow(),
                 "Many stations",
-                f"This AOI and grid size produce about {estimate:,} stations. "
-                "Each station gets its own output files, and the extraction can take a "
-                "long time and use much memory.\n\nContinue?",
+                f"About {estimate:,} stations, with files for each. This may take long. Continue?",
                 QMessageBox.Yes | QMessageBox.No,
                 QMessageBox.No,
             )
@@ -454,7 +450,7 @@ class WeatherExtractorPlugin:
                 dialog.set_progress(0, "Ready to extract.")
                 QMessageBox.warning(
                     self.iface.mainWindow(), "No polygons selected",
-                    "None of the polygons selected on the map belongs to this area. Check available data again.",
+                    "The selected polygons are not in this area. Check available data again.",
                 )
                 return
         # One series per polygon (each area of interest), or the mean over the whole area.
@@ -548,7 +544,10 @@ class WeatherExtractorPlugin:
             dialog.et_tab.set_check_result("Check canceled.", "")
 
     def _show_et_check(self, result):
-        """The checked polygons on the map, colored by the ET data they have; their selection is used by Run."""
+        """A point at the centroid of each checked polygon, as the station previews of the other tabs.
+
+        Colored by the ET data of the polygon; the points selected on the map are the polygons Run downloads.
+        """
         from qgis.core import QgsCategorizedSymbolRenderer, QgsRendererCategory
 
         self._clear_et_check()
@@ -558,7 +557,7 @@ class WeatherExtractorPlugin:
         fields = "&".join(
             ["field=polygon:string"] + [f"field={product}_months:integer" for product in products] + ["field=data:string"]
         )
-        layer = QgsVectorLayer(f"MultiPolygon?crs=EPSG:4326&{fields}", "Evapotranspiration data (preview)", "memory")
+        layer = QgsVectorLayer(f"Point?crs=EPSG:4326&{fields}", "Evapotranspiration data (preview)", "memory")
         geometries = dict(self._et_check_regions)
         features = []
         for row in result["regions"]:
@@ -566,16 +565,17 @@ class WeatherExtractorPlugin:
             feature.setAttributes(
                 [row["name"]] + [row["months"][product] for product in products] + [ET_DATA_STYLES[row["status"]][0]]
             )
-            geometry = QgsGeometry.fromWkt(geometries[row["name"]].wkt)
-            geometry.convertToMultiType()
-            feature.setGeometry(geometry)
+            centroid = geometries[row["name"]].centroid
+            feature.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(centroid.x, centroid.y)))
             features.append(feature)
         layer.dataProvider().addFeatures(features)
         layer.updateExtents()
         categories = [
             QgsRendererCategory(
                 label,
-                QgsFillSymbol.createSimple({"color": color, "outline_color": "60,60,60", "outline_width": "0.4"}),
+                QgsMarkerSymbol.createSimple(
+                    {"name": "circle", "color": color, "size": "2.6", "outline_color": "60,60,60"}
+                ),
                 label,
             )
             for label, color in ET_DATA_STYLES.values()
@@ -617,22 +617,19 @@ class WeatherExtractorPlugin:
             if MODIS not in products:
                 QMessageBox.warning(
                     self.iface.mainWindow(), "Outside OpenET coverage",
-                    f"{coverage}, and the area of interest is outside it, so OpenET has no data there.\n\n"
-                    "Check MODIS (global), or choose an area in the United States.",
+                    f"{coverage}. Check MODIS dataset.",
                 )
                 return []
             answer = QMessageBox.question(
                 self.iface.mainWindow(), "Outside OpenET coverage",
-                f"{coverage}, and the area of interest is outside it, so OpenET has no data there.\n\n"
-                "Download MODIS only?",
+                f"{coverage}. Download MODIS only?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
             )
             return [MODIS] if answer == QMessageBox.Yes else []
         answer = QMessageBox.question(
             self.iface.mainWindow(), "Partly outside OpenET coverage",
-            f"{coverage}. {len(outside)} of {len(regions)} polygons are outside it "
-            f"({', '.join(outside[:5])}{', ...' if len(outside) > 5 else ''}); their OpenET columns "
-            "will be blank.\n\nContinue?",
+            f"{len(outside)} of {len(regions)} polygons are outside the contiguous United States and will have "
+            "no OpenET values. Continue?",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
         )
         return list(products) if answer == QMessageBox.Yes else []
@@ -642,11 +639,8 @@ class WeatherExtractorPlugin:
         dialog = self.dialog
         answer = QMessageBox.question(
             self.iface.mainWindow(),
-            "Install Weather Extractor dependencies",
-            "The NOAA AORC dataset needs additional Python packages that QGIS does not include "
-            "(xarray, zarr, numcodecs, fsspec, aiohttp, about 3 MB). Weather Extractor installs "
-            "these pinned dependencies once with pip from pypi.org into your QGIS profile.\n\n"
-            "Install them now?",
+            "Install AORC libraries",
+            "AORC needs a few Python libraries (about 3 MB, installed once). Install now?",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.Yes,
         )
@@ -700,7 +694,7 @@ class WeatherExtractorPlugin:
         if error is not None and not isinstance(error, InterruptedError):
             dialog.set_progress(0, "Weather Extractor could not install the NOAA AORC dependencies.")
             QMessageBox.critical(
-                self.iface.mainWindow(), "Weather Extractor dependencies not installed", f"{error}"
+                self.iface.mainWindow(), "Libraries not installed", f"{error}"
             )
         else:
             dialog.set_progress(0, "Installation canceled.")
@@ -851,10 +845,9 @@ class WeatherExtractorPlugin:
             if getattr(inventory, "failed_queries", 0):
                 QMessageBox.warning(
                     self.iface.mainWindow(),
-                    f"{RESULT_TITLES[kind]} check incomplete",
-                    f"The server refused {inventory.failed_queries} inventory queries even after waiting "
-                    "(too many requests), so some stations may be missing from the list.\n\n"
-                    "Press 'Check available data' again in a few minutes.",
+                    "Check incomplete",
+                    f"The server refused {inventory.failed_queries} queries; some stations may be missing. "
+                    "Try again in a few minutes.",
                 )
         elif error is not None and not isinstance(error, InterruptedError):
             tab.check_status.setText(f"Check failed: {error}")
@@ -867,8 +860,7 @@ class WeatherExtractorPlugin:
         if result.get("warnings_file"):
             count = len(result.get("warnings", []))
             warnings = (
-                f"\n\n{count} warning(s). Check the warnings file in the output folder:\n"
-                f"{result['warnings_file']}"
+                f"\n\n{count} warning(s): see warnings.txt."
             )
         message = QMessageBox(
             QMessageBox.Information, title, text + warnings, QMessageBox.Ok, self.iface.mainWindow()
@@ -912,11 +904,8 @@ class WeatherExtractorPlugin:
         if dialog is not None:
             dialog.set_progress(100, f"Complete: {result['station_count']} station point(s) loaded into QGIS.")
         self._completion_message(
-            f"{name} extraction complete",
-            f"Created weather outputs for {result['station_count']} station(s).\n\n"
-            f"Output folder: {result['output_dir']}\n"
-            f"Statistics: {result['summary']}\n"
-            f"Station layers: {gpkg}",
+            f"{name} download complete",
+            f"{result['station_count']} station(s) saved in {result['output_dir']}.",
             result,
         )
 
@@ -925,11 +914,10 @@ class WeatherExtractorPlugin:
         if dialog is not None:
             dialog.set_progress(100, f"Complete: {result['months']} months of evapotranspiration.")
         self._completion_message(
-            "Evapotranspiration extraction complete",
-            f"Wrote the monthly area-mean evapotranspiration for {result['months']} months.\n\n"
-            f"Output folder: {result['output_dir']}\n"
-            f"Monthly table: {result['monthly'].name}\n"
-            f"Annual totals: {result['annual'].name}",
+            "Evapotranspiration download complete",
+            f"{result['months']} months for {result['polygons']} polygon(s) saved in {result['output_dir']}."
+            if result.get("polygons")
+            else f"{result['months']} months saved in {result['output_dir']}.",
             result,
         )
 
@@ -961,11 +949,9 @@ class WeatherExtractorPlugin:
                 f"{result['point_count']} water-quality point(s).",
             )
         self._completion_message(
-            "USGS data extraction complete",
-            f"Downloaded data for {result['station_count']} quantity station(s) and "
-            f"{result['point_count']} water-quality point(s).{self._excluded_text(result)}\n\n"
-            f"Output folder: {result['output_dir']}\n"
-            f"Station layers: {gpkg}",
+            "USGS download complete",
+            f"{result['station_count']} station(s) and {result['point_count']} water-quality point(s) "
+            f"saved in {result['output_dir']}.{self._excluded_text(result)}",
             result,
         )
         if dialog is not None:
@@ -976,7 +962,7 @@ class WeatherExtractorPlugin:
         count = result.get("excluded", 0)
         if not count:
             return ""
-        return f"\n\n{count} station(s) were excluded because they had no data in the period."
+        return f"\n\n{count} station(s) had no data and will be removed from the map."
 
     def _load_hidroweb_layers(self, result):
         dialog = self.dialog
@@ -1003,11 +989,8 @@ class WeatherExtractorPlugin:
         if dialog is not None:
             dialog.set_progress(100, f"Complete: {counts}.")
         self._completion_message(
-            "HidroWeb extraction complete",
-            f"Downloaded daily series of {counts}.{self._excluded_text(result)}\n\n"
-            f"Output folder: {result['output_dir']}\n"
-            f"Station index: {result['summary']}\n"
-            f"Station layers: {gpkg}",
+            "HidroWeb download complete",
+            f"{counts} saved in {result['output_dir']}.{self._excluded_text(result)}",
             result,
         )
         if dialog is not None:
