@@ -279,17 +279,55 @@ def modis_to_monthly(records):
 # -- Extraction ----------------------------------------------------------------
 
 
-def extract_et(settings, aoi_geometry, progress=None, is_canceled=None, ee_module=None, fetcher=None):
-    """Write the monthly basin-mean ET table. ``fetcher(product, year)`` replaces Earth Engine in tests."""
+def monthly_table(records, products, start_year, end_year):
+    """Monthly values of one area (records: product -> Earth Engine records)."""
+    months = pd.date_range(f"{start_year}-01-01", f"{end_year}-12-01", freq="MS")
+    table = pd.DataFrame(index=months)
+    if OPENET in products:
+        table = table.join(openet_to_monthly(records[OPENET]))
+    if MODIS in products:
+        table = table.join(modis_to_monthly(records[MODIS]))
+    return table
+
+
+def table_warnings(table, products, where=""):
+    """Months without a value, and months whose valid pixels cover less than half of the area."""
+    warnings = []
+    for product in products:
+        spec = PRODUCTS[product]
+        values = table[spec["columns"][0]]
+        missing = int(values.isna().sum())
+        if missing:
+            warnings.append(f"{where}{spec['label']}: {missing} month(s) without a value (blank cells in et_monthly.csv).")
+        low = int(((table[spec["valid"]] < LOW_COVERAGE) & values.notna()).sum())
+        if low:
+            warnings.append(
+                f"{where}{spec['label']}: in {low} month(s), valid pixels cover less than half of the area "
+                f"(see {spec['valid']})."
+            )
+    return warnings
+
+
+def extract_et(settings, aoi_geometry, progress=None, is_canceled=None, ee_module=None, fetcher=None,
+               polygons=None):
+    """Write the monthly ET tables: the mean over the whole area, or with ``polygons``
+    ((name, geometry) pairs) one series per polygon, in a ``polygon`` column.
+
+    ``fetcher(product, year)`` (``fetcher(product, year, name)`` with polygons) replaces Earth
+    Engine in tests.
+    """
     start_year, end_year = int(settings["start_year"]), int(settings["end_year"])
     products = [p for p in (OPENET, MODIS) if p in settings["products"]]
     if not products:
         raise ValueError("Select OpenET, MODIS, or both.")
     if start_year > end_year:
         raise ValueError("The first year must be on or before the last year.")
+    if polygons is not None and not polygons:
+        raise ValueError("The area of interest has no polygon.")
     is_canceled = is_canceled or (lambda: False)
     output_dir = Path(settings["output_dir"]) / "evapotranspiration"
     area_km2 = _area_km2(aoi_geometry)
+    regions = list(polygons) if polygons else [(None, aoi_geometry)]
 
     def report(percentage, message):
         if progress:
@@ -298,21 +336,31 @@ def extract_et(settings, aoi_geometry, progress=None, is_canceled=None, ee_modul
     if fetcher is None:
         ee = ee_module
         connect(ee, settings["project"], report)
-        region = ee.Geometry(shapely.geometry.mapping(simplified(aoi_geometry)), None, False)
-        scale = openet_scale(area_km2)
+        compiled = {
+            name: (ee.Geometry(shapely.geometry.mapping(simplified(geometry)), None, False),
+                   openet_scale(_area_km2(geometry)))
+            for name, geometry in regions
+        }
 
-        def fetcher(product, year):
+        def fetch(product, year, name):
+            region, scale = compiled[name]
             return fetch_year(ee, product, region, year, scale)
+    elif polygons:
+        fetch = fetcher
+    else:
+        def fetch(product, year, _name):
+            return fetcher(product, year)
 
-    jobs = [(product, year) for product in products for year in range(start_year, end_year + 1)]
+    jobs = [(name, product, year) for name, _ in regions for product in products
+            for year in range(start_year, end_year + 1)]
     lock = threading.Lock()
     done = [0]
-    message = "Reading monthly evapotranspiration from Earth Engine: {} of {} product-years"
+    message = "Reading monthly evapotranspiration from Earth Engine: {} of {} requests"
     report(5.0, message.format(0, len(jobs)))
 
     def run(job):
-        product, year = job
-        result = _with_retries(lambda: fetcher(product, year), is_canceled)
+        name, product, year = job
+        result = _with_retries(lambda: fetch(product, year, name), is_canceled)
         with lock:
             done[0] += 1
             count = done[0]
@@ -326,15 +374,16 @@ def extract_et(settings, aoi_geometry, progress=None, is_canceled=None, ee_modul
         # After a failure or Cancel, skip the requests that have not started.
         pool.shutdown(wait=True, cancel_futures=True)
 
-    records = {product: [] for product in products}
+    records = {name: {product: [] for product in products} for name, _ in regions}
     warnings = []
-    for (product, year), result in zip(jobs, results):
+    for (name, product, year), result in zip(jobs, results):
+        where = f"{name}: " if name is not None else ""
         if not result:
-            warnings.append(f"{PRODUCTS[product]['label']}: no images for {year}.")
+            warnings.append(f"{where}{PRODUCTS[product]['label']}: no images for {year}.")
         if product == OPENET:
             for record in result:
                 record["version"] = openet_collection(year)[0]
-        records[product].extend(result)
+        records[name][product].extend(result)
     newest_first_year = OPENET_COLLECTIONS[0][0]
     if OPENET in products and start_year < newest_first_year:
         warnings.append(
@@ -342,39 +391,35 @@ def extract_et(settings, aoi_geometry, progress=None, is_canceled=None, ee_modul
             "the western US (UTM zones 10-15, west of about 90° W); see openet_version."
         )
 
-    months = pd.date_range(f"{start_year}-01-01", f"{end_year}-12-01", freq="MS")
-    table = pd.DataFrame(index=months)
-    if OPENET in products:
-        table = table.join(openet_to_monthly(records[OPENET]))
-    if MODIS in products:
-        table = table.join(modis_to_monthly(records[MODIS]))
-    for product in products:
-        spec = PRODUCTS[product]
-        values = table[spec["columns"][0]]
-        missing = int(values.isna().sum())
-        if missing:
-            warnings.append(f"{spec['label']}: {missing} month(s) without a value (blank cells in et_monthly.csv).")
-        low = int(((table[spec["valid"]] < LOW_COVERAGE) & values.notna()).sum())
-        if low:
-            warnings.append(
-                f"{spec['label']}: in {low} month(s), valid pixels cover less than half of the area "
-                f"(see {spec['valid']})."
-            )
+    tables = []
+    for name, _ in regions:
+        table = monthly_table(records[name], products, start_year, end_year)
+        warnings += table_warnings(table, products, f"{name}: " if name is not None else "")
+        table.insert(0, "month", table.index.month)
+        table.insert(0, "year", table.index.year)
+        table.insert(0, "date", table.index.strftime("%Y-%m-%d"))
+        if name is not None:
+            table.insert(0, "polygon", name)
+        tables.append(table)
+    table = pd.concat(tables)
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    table.insert(0, "month", table.index.month)
-    table.insert(0, "year", table.index.year)
-    table.insert(0, "date", table.index.strftime("%Y-%m-%d"))
     monthly_path = output_dir / "et_monthly.csv"
     table.round(4).to_csv(monthly_path, index=False)
 
     totals = [c for c in ("openet_et_mm", "modis_et_mm", "modis_pet_mm") if c in table]
-    annual = table.groupby("year")[totals].sum(min_count=12)
+    keys = ["polygon", "year"] if polygons else "year"
+    annual = table.groupby(keys, sort=False)[totals].sum(min_count=12)
     annual_path = output_dir / "et_annual.csv"
     annual.round(1).to_csv(annual_path)
 
     warnings_file = write_warnings(output_dir, warnings)
-    _write_readme(output_dir / "README.txt", settings, products, area_km2, warnings)
+    if polygons:
+        area_text = (f"{len(regions)} polygons, {area_km2:,.1f} km2 in all (one series per polygon: "
+                     "the mean over each, in the polygon column)")
+    else:
+        area_text = f"{area_km2:,.1f} km2 (one series: mean over the whole area)"
+    _write_readme(output_dir / "README.txt", settings, products, area_text, warnings)
     report(100.0, "Evapotranspiration extraction complete")
     return {
         "kind": "et",
@@ -382,17 +427,18 @@ def extract_et(settings, aoi_geometry, progress=None, is_canceled=None, ee_modul
         "monthly": monthly_path,
         "annual": annual_path,
         "months": len(table),
+        "polygons": len(regions) if polygons else 0,
         "warnings": warnings,
         "warnings_file": warnings_file,
     }
 
 
-def _write_readme(path, settings, products, area_km2, warnings):
+def _write_readme(path, settings, products, area_text, warnings):
     lines = [
-        "Monthly basin-mean evapotranspiration retrieved with Weather Extractor",
+        "Monthly area-mean evapotranspiration retrieved with Weather Extractor",
         f"Data accessed: {date.today().isoformat()} through Google Earth Engine",
         f"Period: {settings['start_year']}-01 through {settings['end_year']}-12",
-        f"Area of interest: {area_km2:,.1f} km2 (one series: mean over the whole area)",
+        f"Area of interest: {area_text}",
         "Products: " + "; ".join(PRODUCTS[p]["description"] for p in products),
         "",
         "Files:",

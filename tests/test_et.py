@@ -164,6 +164,30 @@ class ExtractTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             et.extract_et(settings, AOI, fetcher=lambda p, y: [])
 
+    def test_one_series_per_polygon(self):
+        polygons = [("Upper basin", shapely.box(-88.2, 31.2, -87.6, 31.5)), ("Lower basin", shapely.box(-88.2, 30.9, -87.6, 31.2))]
+        values = {"Upper basin": 40.0, "Lower basin": 70.0}
+        calls = []
+
+        def fetcher(product, year, name):
+            calls.append((name, product, year))
+            return openet_year(year, values[name])
+
+        folder = tempfile.mkdtemp()
+        settings = {"start_year": 2023, "end_year": 2024, "products": [et.OPENET], "project": "p", "output_dir": folder}
+        result = et.extract_et(settings, AOI, fetcher=fetcher, polygons=polygons)
+        self.assertEqual(len(calls), 4, "2 polygons x 2 years")
+        table = pd.read_csv(result["monthly"])
+        self.assertEqual(list(table.columns[:4]), ["polygon", "date", "year", "month"])
+        self.assertEqual(table["polygon"].unique().tolist(), ["Upper basin", "Lower basin"])
+        self.assertEqual(table.groupby("polygon", sort=False)["openet_et_mm"].first().to_dict(),
+                         {"Upper basin": 40.0, "Lower basin": 70.0})
+        annual = pd.read_csv(result["annual"])
+        self.assertEqual(list(annual.columns[:2]), ["polygon", "year"])
+        self.assertEqual(annual.set_index(["polygon", "year"]).loc[("Lower basin", 2024), "openet_et_mm"], 840.0)
+        self.assertEqual(result["polygons"], 2)
+        self.assertIn("one series per polygon", (result["output_dir"] / "README.txt").read_text(encoding="utf-8"))
+
 
 class EarthEngineTests(unittest.TestCase):
     def test_retries_only_transient_errors(self):

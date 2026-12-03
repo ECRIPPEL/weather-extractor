@@ -13,6 +13,7 @@ from qgis.core import (
     QgsFillSymbol,
     QgsGeometry,
     QgsMarkerSymbol,
+    QgsPointXY,
     QgsProject,
     QgsRectangle,
     QgsTask,
@@ -21,6 +22,7 @@ from qgis.core import (
 )
 
 from .dialog import WeatherExtractorDialog
+from .aoi_selection import union_polygon_features
 
 
 # Ask for confirmation above this many stations.
@@ -35,6 +37,7 @@ USGS_MODULES = ["numpy", "pandas", "requests", "shapely", "osgeo"]
 ET_MODULES = ["numpy", "pandas", "shapely"]
 TASK_TITLES = {
     "aorc": "Weather Extractor: gridded weather",
+    "grid_preview": "Weather Extractor: gridded availability preview",
     "usgs_check": "Weather Extractor: check USGS data",
     "usgs": "Weather Extractor: USGS data",
     "hidroweb_check": "Weather Extractor: check HidroWeb data",
@@ -44,6 +47,9 @@ TASK_TITLES = {
 }
 RESULT_TITLES = {"aorc": "Gridded weather", "usgs": "USGS data", "hidroweb": "HidroWeb data", "et": "Evapotranspiration"}
 CHECK_FUNCTIONS = {"usgs": "usgs_inventory", "hidroweb": "hidroweb_inventory"}
+GRID_PREVIEW_GROUP = "Gridded data (preview)"
+# Tab 2 grid modes with one station per point (as aorc_processing.POINT_MODES).
+POINT_MODES = ("points", "centroids")
 
 
 class _TaskProgressBridge(QObject):
@@ -95,6 +101,7 @@ class WeatherExtractorPlugin:
         self.progress_bridge = None
         # Settings of the NOAA AORC extraction waiting for its dependencies.
         self._pending_extraction = None
+        self._pending_preview = None
 
     def initGui(self):
         self.action = QAction(
@@ -122,6 +129,8 @@ class WeatherExtractorPlugin:
             return
         dialog = WeatherExtractorDialog(self.iface, self.iface.mainWindow())
         dialog.extractionRequested.connect(self._start_extraction)
+        dialog.gridPreviewRequested.connect(self._start_grid_preview)
+        dialog.gridPreviewInvalidated.connect(self._clear_grid_preview)
         dialog.usgsCheckRequested.connect(lambda settings: self._start_check("usgs", settings))
         dialog.hidrowebCheckRequested.connect(lambda settings: self._start_check("hidroweb", settings))
         dialog.cancelRequested.connect(self._cancel_extraction)
@@ -202,6 +211,77 @@ class WeatherExtractorPlugin:
             dialog.observed_tabs[kind][0].set_check_progress,
         )
 
+    def _start_grid_preview(self, settings):
+        dialog = self.dialog
+        if dialog is None or self._task_active:
+            return
+        if self._missing_modules(GRIDDED_MODULES, "Gridded data dependencies are missing"):
+            return
+        try:
+            geometry = self._get_aoi_geometry(settings, show=False)
+            settings = self._with_grid_points(settings)
+        except Exception as exc:
+            QMessageBox.critical(self.iface.mainWindow(), "Invalid area of interest", str(exc))
+            return
+        # The preview shows every station, so the map selection can choose among them.
+        estimate = self._estimate_station_count(dict(settings, station_ids=None), geometry)
+        if estimate > LARGE_STATION_COUNT:
+            answer = QMessageBox.question(
+                self.iface.mainWindow(),
+                "Large station preview",
+                f"This grid layout may add about {estimate:,} points to the map. "
+                "The preview does not download weather data, but a large point layer may take "
+                "time and memory to display.\n\nContinue?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if answer != QMessageBox.Yes:
+                return
+        if settings.get("dataset", "aorc") == "aorc":
+            from .dependencies import missing
+
+            if missing():
+                self._install_aorc_dependencies(settings, operation="preview")
+                return
+
+        try:
+            if settings.get("dataset") == "era5land":
+                from .era5_processing import grid_projection
+                from .et_processing import _with_retries, connect, import_earth_engine
+                from .et_tab import earth_engine_library_paths
+
+                ee = import_earth_engine(earth_engine_library_paths())
+                project = settings["et"]["project"]
+
+                def function(progress, is_canceled):
+                    connect(ee, project, progress)
+                    projection = _with_retries(lambda: grid_projection(ee), is_canceled)
+                    from .grid_preview import build_preview
+
+                    return build_preview(settings, geometry, projection=projection)
+            else:
+                from .grid_preview import build_preview
+
+                def function(progress, is_canceled):
+                    progress(10.0, "Reading AORC grid metadata...")
+                    if is_canceled():
+                        raise InterruptedError("The gridded availability preview was canceled.")
+                    return build_preview(settings, geometry)
+        except Exception as exc:
+            dialog.grid_preview_status.setText(f"Preview could not start: {exc}")
+            QMessageBox.critical(
+                self.iface.mainWindow(), "Gridded availability preview unavailable", str(exc)
+            )
+            return
+
+        dialog.set_grid_previewing(True)
+        dialog.set_progress(0, "Preparing gridded availability preview...")
+        try:
+            self._launch("grid_preview", function, dialog.set_progress)
+        except Exception:
+            dialog.set_grid_previewing(False)
+            raise
+
     # -- Extractions ---------------------------------------------------------
 
     def _start_extraction(self, settings):
@@ -230,6 +310,7 @@ class WeatherExtractorPlugin:
                 return
         try:
             geometry = self._get_aoi_geometry(settings)
+            settings = self._with_grid_points(settings)
         except Exception as exc:
             dialog.set_running(False)
             dialog.set_progress(0, "The selected area could not be prepared.")
@@ -344,6 +425,10 @@ class WeatherExtractorPlugin:
 
         try:
             geometry = self._get_aoi_geometry(settings, show=False)
+            # One series per polygon (each area of interest), or the mean over the whole area.
+            polygons = None
+            if settings["et"].get("area_mode") == "polygons":
+                polygons = self._aoi_features(settings, show=False)[1]
         except Exception as exc:
             dialog.set_running(False)
             QMessageBox.critical(self.iface.mainWindow(), "Invalid area of interest", str(exc))
@@ -360,7 +445,7 @@ class WeatherExtractorPlugin:
             self._launch(
                 "et",
                 lambda progress, is_canceled: extract_et(
-                    et_settings, geometry, progress, is_canceled, ee_module=ee
+                    et_settings, geometry, progress, is_canceled, ee_module=ee, polygons=polygons
                 ),
                 dialog.set_progress,
             )
@@ -369,8 +454,8 @@ class WeatherExtractorPlugin:
             raise
         self._running_message()
 
-    def _install_aorc_dependencies(self, settings):
-        """Ask, then install NOAA AORC data dependencies before extraction."""
+    def _install_aorc_dependencies(self, settings, operation="extraction"):
+        """Ask, then install NOAA AORC dependencies before extraction or preview."""
         dialog = self.dialog
         answer = QMessageBox.question(
             self.iface.mainWindow(),
@@ -383,12 +468,20 @@ class WeatherExtractorPlugin:
             QMessageBox.Yes,
         )
         if answer != QMessageBox.Yes:
-            dialog.set_running(False)
-            dialog.set_progress(0, "Ready to extract.")
+            if operation == "preview":
+                dialog.set_grid_previewing(False)
+                dialog.grid_preview_status.setText("AORC preview requires the optional data dependencies.")
+            else:
+                dialog.set_running(False)
+                dialog.set_progress(0, "Ready to extract.")
             return
         from .dependencies import install
 
-        self._pending_extraction = settings
+        if operation == "preview":
+            self._pending_preview = settings
+            dialog.set_grid_previewing(True)
+        else:
+            self._pending_extraction = settings
         try:
             self._launch(
                 "deps",
@@ -397,13 +490,22 @@ class WeatherExtractorPlugin:
             )
         except Exception:
             self._pending_extraction = None
-            dialog.set_running(False)
+            self._pending_preview = None
+            if operation == "preview":
+                dialog.set_grid_previewing(False)
+            else:
+                dialog.set_running(False)
             raise
 
     def _dependencies_finished(self, successful, error):
         dialog = self.dialog
         settings, self._pending_extraction = self._pending_extraction, None
+        preview_settings, self._pending_preview = self._pending_preview, None
         if dialog is None:
+            return
+        if successful and preview_settings is not None:
+            dialog.set_progress(0, "Weather Extractor dependencies installed. Starting the availability preview...")
+            self._start_grid_preview(preview_settings)
             return
         if successful and settings is not None:
             # The dialog is still running: go on with the extraction that asked for the libraries.
@@ -411,6 +513,7 @@ class WeatherExtractorPlugin:
             self._start_extraction(settings)
             return
         dialog.set_running(False)
+        dialog.set_grid_previewing(False)
         if error is not None and not isinstance(error, InterruptedError):
             dialog.set_progress(0, "Weather Extractor could not install the NOAA AORC dependencies.")
             QMessageBox.critical(
@@ -428,10 +531,12 @@ class WeatherExtractorPlugin:
     @staticmethod
     def _estimate_station_count(settings, geometry):
         mode = settings["grid_mode"]
+        if settings.get("station_ids") is not None:
+            return len(settings["station_ids"])
         if mode == "single":
             return 1
-        if mode == "gauges":
-            return len(settings["gauges"])
+        if mode in POINT_MODES:
+            return len(settings.get("points") or [])
         if mode == "original":
             return int(geometry.area * CELLS_PER_SQUARE_DEGREE[settings.get("dataset", "aorc")])
         cos_lat = max(math.cos(math.radians(geometry.centroid.y)), 0.01)
@@ -449,6 +554,9 @@ class WeatherExtractorPlugin:
         dialog = self.dialog
         if kind.endswith("_check"):
             self._check_finished(kind[: -len("_check")], successful, result, error)
+            return
+        if kind == "grid_preview":
+            self._grid_preview_finished(successful, result, error)
             return
         if kind == "deps":
             self._dependencies_finished(successful, error)
@@ -477,6 +585,74 @@ class WeatherExtractorPlugin:
                 f"{title} extraction canceled",
                 "The extraction was canceled. Any outputs already written may be incomplete.",
             )
+
+    def _grid_preview_finished(self, successful, result, error):
+        dialog = self.dialog
+        if dialog is None:
+            return
+        dialog.set_grid_previewing(False)
+        if successful:
+            self._show_grid_preview(result)
+            dialog.grid_preview_status.setText(result["headline"])
+            dialog.grid_preview_status.setToolTip(result["summary"])
+            dialog.set_progress(100, "Availability preview ready; no weather data was downloaded.")
+        elif error is not None and not isinstance(error, InterruptedError):
+            dialog.grid_preview_status.setText(f"Preview failed: {error}")
+            dialog.set_progress(0, "Availability preview failed.")
+            QMessageBox.critical(self.iface.mainWindow(), "Gridded availability preview failed", str(error))
+        else:
+            dialog.grid_preview_status.setText("Preview canceled.")
+            dialog.set_progress(0, "Availability preview canceled.")
+
+    def _show_grid_preview(self, result):
+        project = QgsProject.instance()
+        root = project.layerTreeRoot()
+        group = root.findGroup(GRID_PREVIEW_GROUP)
+        if group is not None:
+            for node in group.findLayers():
+                project.removeMapLayer(node.layerId())
+        else:
+            group = root.insertGroup(0, GRID_PREVIEW_GROUP)
+
+        layer = QgsVectorLayer(
+            "Point?crs=EPSG:4326&field=station:string&field=cells:integer",
+            f"{GRIDDED_NAMES[result['dataset']]} station locations (preview)",
+            "memory",
+        )
+        features = []
+        for station in result["stations"]:
+            feature = QgsFeature(layer.fields())
+            feature.setAttributes([station["station"], station["cells"]])
+            feature.setGeometry(
+                QgsGeometry.fromPointXY(QgsPointXY(station["lon"], station["lat"]))
+            )
+            features.append(feature)
+        layer.dataProvider().addFeatures(features)
+        layer.updateExtents()
+        color = "31,120,180" if result["dataset"] == "aorc" else "106,61,154"
+        layer.renderer().setSymbol(
+            QgsMarkerSymbol.createSimple({"name": "circle", "color": color, "size": "2.6"})
+        )
+        project.addMapLayer(layer, False)
+        group.addLayer(layer)
+        self.iface.setActiveLayer(layer)
+        self.iface.zoomToActiveLayer()
+        # 'Only stations selected on the map' of tab 2 reads the selection of this layer.
+        if self.dialog is not None:
+            self.dialog.set_grid_preview_layer(layer.id())
+
+    def _clear_grid_preview(self):
+        if self.dialog is not None:
+            self.dialog.set_grid_preview_layer(None)
+        project = QgsProject.instance()
+        root = project.layerTreeRoot()
+        group = root.findGroup(GRID_PREVIEW_GROUP)
+        if group is None:
+            return
+        for node in group.findLayers():
+            project.removeMapLayer(node.layerId())
+        if not group.children():
+            root.removeChildNode(group)
 
     def _check_finished(self, kind, successful, inventory, error):
         dialog = self.dialog
@@ -651,9 +827,15 @@ class WeatherExtractorPlugin:
         if dialog is not None:
             dialog.hidroweb_tab.keep_downloaded(result["downloaded"])
 
-    def _get_aoi_geometry(self, settings, show=True):
-        """The AOI in EPSG:4326 as a shapely geometry; ``show`` adds/zooms it on the map."""
+    def _aoi_features(self, settings, show=True):
+        """The features of tab 1 in EPSG:4326: ("polygons" or "points", [(name, shapely geometry)]).
+
+        A polygon layer may hold several areas of interest; with 'Use only polygons selected on
+        the map', only the selected ones count. ``show`` adds/zooms the input on the map.
+        """
         import shapely
+
+        from .aoi_selection import name_field, unique_names
 
         destination = QgsCoordinateReferenceSystem("EPSG:4326")
         if settings["source"] == "bounds":
@@ -680,50 +862,88 @@ class WeatherExtractorPlugin:
             geographic.transform(
                 QgsCoordinateTransform(crs, destination, QgsProject.instance())
             )
-            return shapely.from_wkb(bytes(geographic.asWkb()))
+            return "polygons", [("area", shapely.from_wkb(bytes(geographic.asWkb())))]
 
-        if settings["source"] == "selected_layer":
+        points = settings["source"] == "points_file"
+        kind = "points" if points else "polygons"
+        opened = False
+        if settings["source"] == "selected_layer" or (points and settings.get("layer_id")):
             layer = QgsProject.instance().mapLayer(settings["layer_id"])
             if layer is None or not layer.isValid():
-                raise ValueError("The selected polygon layer is no longer available.")
-            if layer.geometryType() != QgsWkbTypes.PolygonGeometry:
-                raise ValueError("The selected layer must be a polygon layer.")
+                raise ValueError("The selected layer is no longer available.")
         else:
-            layer = QgsVectorLayer(settings["shapefile"], "Weather Extractor AOI", "ogr")
+            path = settings["points_file"] if points else settings["shapefile"]
+            layer = QgsVectorLayer(path, "Weather Extractor AOI", "ogr")
             if not layer.isValid():
                 raise ValueError("QGIS could not open the AOI file.")
-            if layer.geometryType() != QgsWkbTypes.PolygonGeometry:
-                raise ValueError("The AOI file must contain polygons.")
-
+            opened = True
+        wanted = QgsWkbTypes.PointGeometry if points else QgsWkbTypes.PolygonGeometry
+        if layer.geometryType() != wanted:
+            raise ValueError(f"The area of interest must be a {kind[:-1]} layer or file.")
         if not layer.crs().isValid():
             raise ValueError("The AOI layer must have a defined CRS.")
-        if settings["source"] == "shapefile" and show:
+        if opened and show:
             QgsProject.instance().addMapLayer(layer)
         transform = QgsCoordinateTransform(
             layer.crs(), destination, QgsProject.instance()
         )
-        geometries = []
+        selected_feature_ids = None if points else settings.get("subbasin_feature_ids")
+        selected_feature_ids = (
+            set(selected_feature_ids) if selected_feature_ids is not None else None
+        )
+        field = name_field(layer.fields().names())
+        names, geometries = [], []
         for feature in layer.getFeatures():
+            if selected_feature_ids is not None and feature.id() not in selected_feature_ids:
+                continue
             qgs_geometry = feature.geometry()
             if qgs_geometry.isNull() or qgs_geometry.isEmpty():
                 continue
             qgs_geometry.transform(transform)
             geometries.append(shapely.from_wkb(bytes(qgs_geometry.asWkb())))
+            names.append(_attribute_text(feature, field))
         if not geometries:
-            raise ValueError("The AOI layer contains no polygon geometry.")
-        geometry = shapely.union_all(geometries)
-
-        if geometry.is_empty:
-            raise ValueError("The AOI geometry is empty.")
-        if not geometry.is_valid:
-            geometry = shapely.make_valid(geometry)
-        if geometry.geom_type == "GeometryCollection":
-            geometry = shapely.union_all(
-                [part for part in geometry.geoms if part.geom_type in ("Polygon", "MultiPolygon")]
-            )
-        if geometry.is_empty or geometry.geom_type not in ("Polygon", "MultiPolygon"):
-            raise ValueError("The AOI must contain polygon geometry.")
+            if selected_feature_ids is not None:
+                raise ValueError("The selected polygon features contain no usable area.")
+            raise ValueError(f"The AOI layer contains no {kind[:-1]} geometry.")
         if show:
             self.iface.setActiveLayer(layer)
             self.iface.zoomToActiveLayer()
-        return geometry
+        return kind, list(zip(unique_names(names, kind[:-1]), geometries))
+
+    def _get_aoi_geometry(self, settings, show=True):
+        """The AOI in EPSG:4326 as a shapely geometry: the polygon union, or the points of tab 1."""
+        import shapely
+
+        kind, features = self._aoi_features(settings, show)
+        if kind == "points":
+            return shapely.union_all([geometry for _, geometry in features])
+        return union_polygon_features(list(enumerate(geometry for _, geometry in features)))
+
+    def _with_grid_points(self, settings):
+        """Tab 2 settings with "points" filled for the point grid modes (coordinates, centroids)."""
+        from .aoi_selection import centroid_records, point_records
+
+        mode = settings["grid_mode"]
+        if mode not in POINT_MODES:
+            return settings
+        kind, features = self._aoi_features(settings, show=False)
+        if mode == "points":
+            if kind != "points":
+                raise ValueError("'Coordinate of interest' needs 'Load a point of interest' in tab 1.")
+            return dict(settings, points=point_records(features))
+        if kind != "polygons":
+            raise ValueError("'Centroid of polygons' needs a polygon area of interest in tab 1.")
+        return dict(settings, points=centroid_records(features))
+
+
+def _attribute_text(feature, field):
+    """The naming attribute of a feature as text, or None when there is none or it is NULL."""
+    if field is None:
+        return None
+    value = feature[field]
+    if value is None or (hasattr(value, "isNull") and value.isNull()):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return str(value)

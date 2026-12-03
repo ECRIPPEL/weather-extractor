@@ -6,6 +6,7 @@ import os
 
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
@@ -82,13 +83,20 @@ class EtTab(QWidget):
         self.project.setPlaceholderText("Google Cloud project ID")
         self.project.setToolTip("Project set in Plugins > Google Earth Engine > Set Project")
 
+        # A polygon layer may hold several areas of interest: one series for all, or one each.
+        self.area_mode = QComboBox()
+        self.area_mode.addItem("Whole area of interest (one series)", "whole")
+        self.area_mode.addItem("Each polygon (one series per polygon)", "polygons")
+        self.area_mode.setToolTip("Mean over the whole area, or over each polygon of tab 1")
+
         form.addRow("Period", period)
         form.addRow("Products", products)
+        form.addRow("Area", self.area_mode)
         form.addRow("Google Earth Engine project", self.project)
 
         note = QLabel(
-            "One monthly series: the mean over the area of tab 1. Requires the Google Earth "
-            "Engine plugin; Run shows the setup steps if something is missing."
+            "Monthly means over the area of tab 1, or over each of its polygons. Requires the Google "
+            "Earth Engine plugin; Run shows the setup steps if something is missing."
         )
         note.setWordWrap(True)
         form.addRow(note)
@@ -107,6 +115,7 @@ class EtTab(QWidget):
             "start_year": self.start_year.value(),
             "end_year": self.end_year.value(),
             "products": [key for key, check in self.product_checks.items() if check.isChecked()],
+            "area_mode": self.area_mode.currentData(),
             "project": self.project.text().strip(),
         }
 
@@ -125,11 +134,12 @@ class EtTab(QWidget):
             return True
         installed, signed_in, has_project = status
         mark = {True: "✓", False: "✗"}
+        action = "Preview availability" if purpose == "ERA5-Land preview" else "Run"
         message = QMessageBox(
             QMessageBox.Information,
             "Google Earth Engine setup",
             f"{purpose} come from Google Earth Engine. "
-            "Complete the steps marked ✗, then press Run again.\n\n"
+            f"Complete the steps marked ✗, then press {action} again.\n\n"
             f"{mark[installed]}  1. Install and enable the 'Google Earth Engine' plugin\n"
             "      (Plugins > Manage and Install Plugins).\n\n"
             f"{mark[signed_in]}  2. Sign in with your Google account in the plugin\n"

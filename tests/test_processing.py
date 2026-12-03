@@ -142,23 +142,34 @@ class LayoutTests(unittest.TestCase):
         for index, station in enumerate(stations):
             self.assertEqual(int((labels == index).sum()), station["cells"])
 
-    def test_rain_gauges_use_their_nearest_cell(self):
-        gauges = [
-            {"site_id": "GHCN-USC00000001", "lon": -97.0 + 2 * STEP + 0.001, "lat": 30.0 + STEP},
-            # Two gauges in one cell share it.
-            {"site_id": "USGS-0002", "lon": -97.0, "lat": 30.0},
-            {"site_id": "GHCN-US1XX0003", "lon": -97.0 + 0.002, "lat": 30.0 - 0.001},
-            {"site_id": "GHCN-USW00000004", "lon": -80.0, "lat": 30.0},  # off the grid
+    def test_points_use_their_nearest_cell(self):
+        points = [
+            {"site_id": "Ponte Nova", "lon": -97.0 + 2 * STEP + 0.001, "lat": 30.0 + STEP},
+            # Two points in one cell share it.
+            {"site_id": "point_2", "lon": -97.0, "lat": 30.0},
+            {"site_id": "basin 3", "lon": -97.0 + 0.002, "lat": 30.0 - 0.001},
+            {"site_id": "far", "lon": -80.0, "lat": 30.0},  # off the grid
         ]
-        window, stations, labels = aorc.build_layout(make_opener()(2021), aoi(), "gauges", gauges=gauges)
-        self.assertEqual([s["station"] for s in stations],
-                         ["aorc_ghcn_usc00000001", "aorc_usgs_0002", "aorc_ghcn_us1xx0003"])
-        self.assertEqual([s["site_id"] for s in stations], ["GHCN-USC00000001", "USGS-0002", "GHCN-US1XX0003"])
-        self.assertEqual(list(window.lat_indices), [1, 0, 0])
-        self.assertEqual(list(window.lon_indices), [2, 0, 0])
-        self.assertEqual(list(labels), [0, 1, 2])
-        with self.assertRaisesRegex(ValueError, "rain gauges"):
-            aorc.build_layout(make_opener()(2021), aoi(), "gauges", gauges=gauges[3:])
+        for mode in ("points", "centroids"):
+            window, stations, labels = aorc.build_layout(make_opener()(2021), aoi(), mode, points=points)
+            self.assertEqual([s["station"] for s in stations], ["aorc_ponte_nova", "aorc_point_2", "aorc_basin_3"])
+            self.assertEqual([s["site_id"] for s in stations], ["Ponte Nova", "point_2", "basin 3"])
+            self.assertEqual(list(window.lat_indices), [1, 0, 0])
+            self.assertEqual(list(window.lon_indices), [2, 0, 0])
+            self.assertEqual(list(labels), [0, 1, 2])
+        with self.assertRaisesRegex(ValueError, "None of the points"):
+            aorc.build_layout(make_opener()(2021), aoi(), "points", points=points[3:])
+
+    def test_only_stations_selected_on_the_map(self):
+        window, stations, labels = aorc.build_layout(make_opener()(2021), aoi(), "block", block_km=1.0)
+        names = [stations[1]["station"], stations[3]["station"]]
+        kept_window, kept, kept_labels = aorc.select_stations(window, stations, labels, names)
+        self.assertEqual([s["station"] for s in kept], names)
+        self.assertEqual(sorted(set(kept_labels.tolist())), [0, 1])
+        self.assertEqual(len(kept_labels), stations[1]["cells"] + stations[3]["cells"])
+        self.assertEqual(len(kept_window.lons), len(kept_labels))
+        with self.assertRaisesRegex(ValueError, "selected on the map"):
+            aorc.select_stations(window, stations, labels, ["aorc_unknown"])
 
     def test_aoi_outside_grid_is_reported(self):
         with self.assertRaisesRegex(ValueError, "outside the AORC grid"):
@@ -385,7 +396,7 @@ class ExtractionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "daily or the hourly"):
             aorc.extract_aorc(settings(self.output, timesteps=[]), aoi(), dataset_opener=make_opener())
 
-    def test_rain_gauge_stations(self):
+    def test_point_stations(self):
         gauges = [
             {"site_id": "GHCN-USC00000001", "lon": -97.0 + 2 * STEP, "lat": 30.0 + STEP},
             {"site_id": "USGS-0002", "lon": -97.0, "lat": 30.0},
@@ -393,12 +404,12 @@ class ExtractionTests(unittest.TestCase):
             {"site_id": "GHCN-USW00000004", "lon": -80.0, "lat": 30.0},
         ]
         result = aorc.extract_aorc(
-            settings(self.output, grid_mode="gauges", gauges=gauges, timesteps=["hourly"], variables=["pcp"]),
+            settings(self.output, grid_mode="points", points=gauges, timesteps=["hourly"], variables=["pcp"]),
             aoi(),
             dataset_opener=make_opener(),
         )
         self.assertEqual(result["station_count"], 3)
-        self.assertIn("1 rain gauge(s) lie outside the AORC grid", result["warnings"][0])
+        self.assertIn("1 point(s) lie outside the AORC grid", result["warnings"][0])
         first = pd.read_csv(self.output / "aorc_ghcn_usc00000001_hourly.csv")
         self.assertEqual(first["site_id"].unique().tolist(), ["GHCN-USC00000001"])
         # Column 2 receives 2 mm per hour; gauges in one cell get the same values.
@@ -407,7 +418,8 @@ class ExtractionTests(unittest.TestCase):
         pd.testing.assert_series_equal(shared[0], shared[1])
         locations = pd.read_csv(self.output / "station_locations.csv")
         self.assertEqual(locations["site_id"].tolist(), ["GHCN-USC00000001", "USGS-0002", "GHCN-US1XX0003"])
-        self.assertIn("rain gauges, the AORC cell nearest to each of the 4 gauges", (self.output / "README.txt").read_text())
+        self.assertIn("coordinates of interest, the AORC cell nearest to each of the 4 point(s)",
+                      (self.output / "README.txt").read_text())
         from osgeo import ogr
 
         datasource = ogr.Open(str(result["gpkg"]))
@@ -415,6 +427,18 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(sorted(f.GetField("site_id") for f in layer),
                          ["GHCN-US1XX0003", "GHCN-USC00000001", "USGS-0002"])
         datasource = None
+
+    def test_only_selected_stations_are_downloaded(self):
+        result = aorc.extract_aorc(
+            settings(self.output, grid_mode="original", variables=["pcp"], station_ids=["aorc_002", "aorc_007"]),
+            aoi(),
+            dataset_opener=make_opener(),
+        )
+        self.assertEqual(result["station_count"], 2)
+        self.assertEqual(sorted(p.name for p in self.output.glob("aorc_*_daily.csv")),
+                         ["aorc_002_daily.csv", "aorc_007_daily.csv"])
+        self.assertEqual(pd.read_csv(self.output / "station_locations.csv")["station"].tolist(), ["aorc_002", "aorc_007"])
+        self.assertIn("only the 2 station(s) selected on the map", (self.output / "README.txt").read_text())
 
     def test_block_grid_means_and_multiple_years(self):
         opener = make_opener(cells=12, variables=["APCP_surface"])
