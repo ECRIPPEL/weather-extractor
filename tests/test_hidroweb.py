@@ -186,6 +186,45 @@ class InventoryTests(unittest.TestCase):
         self.assertIn("covers Brazil", inventory.warnings[0])
 
 
+ANA_REPLY = """<?xml version="1.0" encoding="utf-8"?>
+<DataTable xmlns="http://MRCS/">
+  <xs:schema id="NewDataSet" xmlns:xs="http://www.w3.org/2001/XMLSchema">
+    <xs:element name="Table"><xs:complexType/></xs:element>
+  </xs:schema>
+  <diffgr:diffgram xmlns:diffgr="urn:schemas-microsoft-com:xml-diffgram-v1">
+    <DocumentElement xmlns="">
+      <Table diffgr:id="Table1">
+        <Codigo>2953001</Codigo>
+        <Nome>SÃO JOÃO DO POLÊSINE</Nome>
+        <Altitude />
+        <Latitude>-29.65</Latitude>
+      </Table>
+      <Table diffgr:id="Table2">
+        <Codigo>85400000</Codigo>
+        <Nome>DONA FRANCISCA &amp; CIA</Nome>
+        <Altitude></Altitude>
+        <Latitude>-29.62</Latitude>
+      </Table>
+    </DocumentElement>
+  </diffgr:diffgram>
+</DataTable>
+""".encode("utf-8")
+
+
+class ReplyTests(unittest.TestCase):
+    def test_rows_of_a_dataset_reply(self):
+        rows = hidroweb_client._records(ANA_REPLY, "Table")
+        self.assertEqual(rows, [
+            {"Codigo": "2953001", "Nome": "SÃO JOÃO DO POLÊSINE", "Altitude": None, "Latitude": "-29.65"},
+            {"Codigo": "85400000", "Nome": "DONA FRANCISCA & CIA", "Altitude": None, "Latitude": "-29.62"},
+        ])
+        self.assertEqual(hidroweb_client._records(ANA_REPLY, "SerieHistorica"), [])
+
+    def test_broken_reply_is_reported(self):
+        with self.assertRaisesRegex(ValueError, "not valid XML"):
+            hidroweb_client._records(b"<DataTable><Table><Codigo>1</Table>", "Table")
+
+
 class SeriesTests(unittest.TestCase):
     def test_one_value_per_day(self):
         discharge = daily_values(SERIES[("85400000", 3)], ROWS_BY_KEY["discharge"])

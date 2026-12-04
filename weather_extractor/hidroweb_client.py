@@ -3,9 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
-import xml.etree.ElementTree as ET
 
 import pandas as pd
+from qgis.PyQt.QtCore import QXmlStreamReader
 
 from .usgs_client import MAX_ATTEMPTS, UsgsClient
 
@@ -40,13 +40,36 @@ SERIES_TIMEOUT = (15, 90)
 
 
 def _records(content, name):
-    """Rows named ``name`` of a .NET DataSet XML reply, as dicts of field -> text."""
-    root = ET.fromstring(content)
-    return [
-        {child.tag.rsplit("}", 1)[-1]: child.text for child in element}
-        for element in root.iter()
-        if element.tag.rsplit("}", 1)[-1] == name
-    ]
+    """Rows named ``name`` of a .NET DataSet XML reply, as dicts of field -> text (None if empty).
+
+    Read with Qt's streaming parser (QGIS ships it, and it does not expand external entities),
+    one row at a time: the fields are the direct children of each row element.
+    """
+    reader = QXmlStreamReader(content)
+    rows, row, field, text, depth = [], None, None, [], 0
+    while not reader.atEnd():
+        reader.readNext()
+        if reader.isStartElement():
+            if row is None:
+                if reader.name() == name:
+                    row, depth = {}, 0
+                continue
+            depth += 1
+            if depth == 1:
+                field, text = reader.name(), []
+        elif reader.isCharacters() and row is not None and depth == 1:
+            text.append(reader.text())
+        elif reader.isEndElement() and row is not None:
+            if depth == 0:
+                rows.append(row)
+                row = None
+                continue
+            if depth == 1:
+                row[field] = "".join(text) or None
+            depth -= 1
+    if reader.hasError():
+        raise ValueError(f"ANA sent a reply that is not valid XML: {reader.errorString()}")
+    return rows
 
 
 class RatePacer:
