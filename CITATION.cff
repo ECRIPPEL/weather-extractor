@@ -1,0 +1,32 @@
+cff-version: 1.2.0
+message: "If you use Weather Extractor, please cite it as below."
+type: software
+title: "Weather Extractor"
+abstract: >-
+  Weather Extractor is a QGIS plugin for accessing hydroclimatic data from
+  multiple sources in a single interface. It brings together gridded weather
+  data from NOAA AORC and ERA5-Land, observations from USGS, EPA, NOAA and
+  Brazil's ANA, and satellite-based evapotranspiration estimates from OpenET
+  and MODIS. Outputs include CSV time series, GeoPackage station layers and
+  optional SWAT+ weather files.
+authors:
+  - given-names: Elzon
+    family-names: Rippel
+    orcid: "https://orcid.org/0000-0002-8391-4435"
+  - given-names: Thomas
+    family-names: Kavoo
+    orcid: "https://orcid.org/0000-0003-0567-1092"
+repository-code: "https://github.com/ECRIPPEL/weather-extractor"
+url: "https://plugins.qgis.org/plugins/weather_extractor/"
+license: MIT
+keywords:
+  - QGIS
+  - hydrology
+  - weather data
+  - AORC
+  - ERA5-Land
+  - USGS
+  - ANA
+  - HidroWeb
+  - evapotranspiration
+  - SWAT+
