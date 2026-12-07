@@ -4,8 +4,9 @@ from importlib.util import find_spec
 
 from qgis.PyQt.QtCore import QObject, QUrl, pyqtSignal
 from qgis.PyQt.QtGui import QDesktopServices, QIcon
-from qgis.PyQt.QtWidgets import QAction, QMessageBox
+from qgis.PyQt.QtWidgets import QMessageBox
 from qgis.core import (
+    Qgis,
     QgsApplication,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
@@ -18,8 +19,12 @@ from qgis.core import (
     QgsRectangle,
     QgsTask,
     QgsVectorLayer,
-    QgsWkbTypes,
 )
+
+try:  # Qt6 (QGIS 4) moved QAction to QtGui; Qt5 (QGIS 3) has it in QtWidgets.
+    from qgis.PyQt.QtGui import QAction
+except ImportError:
+    from qgis.PyQt.QtWidgets import QAction
 
 from .dialog import WeatherExtractorDialog
 from .aoi_selection import union_polygon_features
@@ -72,7 +77,7 @@ class _BackgroundTask(QgsTask):
     """Runs ``function(progress=..., is_canceled=...)`` outside the GUI thread."""
 
     def __init__(self, kind, function, finished_callback, progress_bridge):
-        super().__init__(TASK_TITLES[kind], QgsTask.CanCancel)
+        super().__init__(TASK_TITLES[kind], QgsTask.Flag.CanCancel)
         self.kind = kind
         self.function = function
         self.finished_callback = finished_callback
@@ -246,10 +251,10 @@ class WeatherExtractorPlugin:
                 self.iface.mainWindow(),
                 "Many stations",
                 f"About {estimate:,} stations will be added to the map. Continue?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
-            if answer != QMessageBox.Yes:
+            if answer != QMessageBox.StandardButton.Yes:
                 return
         if settings.get("dataset", "aorc") == "aorc":
             from .dependencies import missing
@@ -340,10 +345,10 @@ class WeatherExtractorPlugin:
                 self.iface.mainWindow(),
                 "Many stations",
                 f"About {estimate:,} stations, with files for each. This may take long. Continue?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
-            if answer != QMessageBox.Yes:
+            if answer != QMessageBox.StandardButton.Yes:
                 dialog.set_running(False)
                 dialog.set_progress(0, "Ready to extract.")
                 return
@@ -628,16 +633,16 @@ class WeatherExtractorPlugin:
             answer = QMessageBox.question(
                 self.iface.mainWindow(), "Outside OpenET coverage",
                 f"{coverage}. Download MODIS only?",
-                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes,
             )
-            return [MODIS] if answer == QMessageBox.Yes else []
+            return [MODIS] if answer == QMessageBox.StandardButton.Yes else []
         answer = QMessageBox.question(
             self.iface.mainWindow(), "Partly outside OpenET coverage",
             f"{len(outside)} of {len(regions)} polygons are outside the contiguous United States and will have "
             "no OpenET values. Continue?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes,
         )
-        return list(products) if answer == QMessageBox.Yes else []
+        return list(products) if answer == QMessageBox.StandardButton.Yes else []
 
     def _install_aorc_dependencies(self, settings, operation="extraction"):
         """Ask, then install NOAA AORC dependencies before extraction or preview."""
@@ -646,10 +651,10 @@ class WeatherExtractorPlugin:
             self.iface.mainWindow(),
             "Install AORC libraries",
             "AORC needs a few Python libraries (about 3 MB, installed once). Install now?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
         )
-        if answer != QMessageBox.Yes:
+        if answer != QMessageBox.StandardButton.Yes:
             if operation == "preview":
                 dialog.set_grid_previewing(False)
                 dialog.grid_preview_status.setText("Checking AORC data requires the optional data dependencies.")
@@ -886,10 +891,10 @@ class WeatherExtractorPlugin:
                 f"\n\n{count} warning(s): see warnings.txt."
             )
         message = QMessageBox(
-            QMessageBox.Information, title, text + warnings, QMessageBox.Ok, self.iface.mainWindow()
+            QMessageBox.Icon.Information, title, text + warnings, QMessageBox.StandardButton.Ok, self.iface.mainWindow()
         )
-        open_folder = message.addButton("Open output folder", QMessageBox.ActionRole)
-        message.exec_()
+        open_folder = message.addButton("Open output folder", QMessageBox.ButtonRole.ActionRole)
+        message.exec()
         if message.clickedButton() == open_folder:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(result["output_dir"])))
 
@@ -1069,7 +1074,7 @@ class WeatherExtractorPlugin:
             if not layer.isValid():
                 raise ValueError("QGIS could not open the AOI file.")
             opened = True
-        wanted = QgsWkbTypes.PointGeometry if points else QgsWkbTypes.PolygonGeometry
+        wanted = Qgis.GeometryType.Point if points else Qgis.GeometryType.Polygon
         if layer.geometryType() != wanted:
             raise ValueError(f"The area of interest must be a {kind[:-1]} layer or file.")
         if not layer.crs().isValid():

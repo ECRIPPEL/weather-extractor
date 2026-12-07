@@ -1,6 +1,7 @@
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QColor
 from qgis.core import (
+    Qgis,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsFeature,
@@ -8,7 +9,6 @@ from qgis.core import (
     QgsPointXY,
     QgsProject,
     QgsVectorLayer,
-    QgsWkbTypes,
 )
 from qgis.gui import QgsMapTool, QgsRubberBand
 
@@ -26,16 +26,16 @@ class AOIPolygonTool(QgsMapTool):
         self.map_canvas = iface.mapCanvas()
         self.previous_tool = self.map_canvas.mapTool()
         super().__init__(self.map_canvas)
-        self.setCursor(Qt.CrossCursor)
+        self.setCursor(Qt.CursorShape.CrossCursor)
         self.points = []
         self._done = False
-        self.polygon_band = QgsRubberBand(self.map_canvas, QgsWkbTypes.PolygonGeometry)
+        self.polygon_band = QgsRubberBand(self.map_canvas, Qgis.GeometryType.Polygon)
         self.polygon_band.setColor(QColor(190, 73, 48, 70))
         self.polygon_band.setStrokeColor(QColor(190, 73, 48))
         self.polygon_band.setWidth(2)
-        self.vertex_band = QgsRubberBand(self.map_canvas, QgsWkbTypes.PointGeometry)
+        self.vertex_band = QgsRubberBand(self.map_canvas, Qgis.GeometryType.Point)
         self.vertex_band.setColor(QColor(190, 73, 48))
-        self.vertex_band.setIcon(QgsRubberBand.ICON_CIRCLE)
+        self.vertex_band.setIcon(QgsRubberBand.IconType.ICON_CIRCLE)
         self.vertex_band.setIconSize(7)
 
     def canvasMoveEvent(self, event):
@@ -43,21 +43,21 @@ class AOIPolygonTool(QgsMapTool):
             self._redraw(self._map_point(event.pos()))
 
     def canvasReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.points.append(self._map_point(event.pos()))
             self.vertex_band.addPoint(self.points[-1])
             self._redraw()
-        elif event.button() == Qt.RightButton:
+        elif event.button() == Qt.MouseButton.RightButton:
             self._complete()
 
     def keyPressEvent(self, event):
-        if event.key() == Qt.Key_Escape:
+        if event.key() == Qt.Key.Key_Escape:
             self._finish(None)
-        elif event.key() in (Qt.Key_Return, Qt.Key_Enter):
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self._complete()
-        elif event.key() in (Qt.Key_Backspace, Qt.Key_Delete) and self.points:
+        elif event.key() in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete) and self.points:
             self.points.pop()
-            self.vertex_band.reset(QgsWkbTypes.PointGeometry)
+            self.vertex_band.reset(Qgis.GeometryType.Point)
             for point in self.points:
                 self.vertex_band.addPoint(point)
             self._redraw()
@@ -104,8 +104,8 @@ class AOIPolygonTool(QgsMapTool):
         # Another map tool was chosen while drawing: cancel and reopen the dialog.
         if not self._done:
             self._done = True
-            self.polygon_band.reset(QgsWkbTypes.PolygonGeometry)
-            self.vertex_band.reset(QgsWkbTypes.PointGeometry)
+            self.polygon_band.reset(Qgis.GeometryType.Polygon)
+            self.vertex_band.reset(Qgis.GeometryType.Point)
             self.finished_callback(None)
         super().deactivate()
 
@@ -113,8 +113,8 @@ class AOIPolygonTool(QgsMapTool):
         if self._done:
             return
         self._done = True
-        self.polygon_band.reset(QgsWkbTypes.PolygonGeometry)
-        self.vertex_band.reset(QgsWkbTypes.PointGeometry)
+        self.polygon_band.reset(Qgis.GeometryType.Polygon)
+        self.vertex_band.reset(Qgis.GeometryType.Point)
         if self.previous_tool and self.previous_tool is not self:
             self.map_canvas.setMapTool(self.previous_tool)
         else:

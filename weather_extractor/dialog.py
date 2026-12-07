@@ -29,12 +29,11 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 from qgis.core import (
+    Qgis,
     QgsCoordinateReferenceSystem,
-    QgsMapLayer,
     QgsProject,
     QgsSettings,
     QgsVectorLayer,
-    QgsWkbTypes,
 )
 from qgis.gui import QgsProjectionSelectionWidget
 
@@ -169,12 +168,7 @@ def crs_definition(crs):
     authid = crs.authid()
     if authid.upper().startswith("EPSG:"):
         return authid
-    try:
-        from qgis.core import Qgis
-
-        return crs.toWkt(Qgis.CrsWktVariant.PreferredGdal)
-    except AttributeError:
-        return crs.toWkt(QgsCoordinateReferenceSystem.WKT_PREFERRED_GDAL)
+    return crs.toWkt(Qgis.CrsWktVariant.PreferredGdal)
 
 
 class WeatherExtractorDialog(QDialog):
@@ -541,7 +535,7 @@ class WeatherExtractorDialog(QDialog):
         for index, description in enumerate(TAB_DESCRIPTIONS):
             self.tabs.setTabToolTip(index, description)
 
-        self.buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         self.buttons.rejected.connect(self.reject)
 
         self.progress_label = QLabel("Ready to extract.")
@@ -734,9 +728,9 @@ class WeatherExtractorDialog(QDialog):
             return True
         answer = QMessageBox.question(
             self, "Files already exist", "Replace the files in the destination?",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No,
         )
-        return answer == QMessageBox.Yes
+        return answer == QMessageBox.StandardButton.Yes
 
     def set_running(self, running, kind=None):
         self._running = running
@@ -858,7 +852,7 @@ class WeatherExtractorDialog(QDialog):
 
     def _load_vector(self, path, points=False):
         layer = QgsVectorLayer(path, Path(path).stem, "ogr")
-        wanted = QgsWkbTypes.PointGeometry if points else QgsWkbTypes.PolygonGeometry
+        wanted = Qgis.GeometryType.Point if points else Qgis.GeometryType.Polygon
         if not layer.isValid() or layer.geometryType() != wanted:
             kind = "point" if points else "polygon"
             QMessageBox.warning(self, "Invalid file", f"QGIS could not read this {kind} file.")
@@ -883,8 +877,8 @@ class WeatherExtractorDialog(QDialog):
         for layer in QgsProject.instance().mapLayers().values():
             if (
                 layer.isValid()
-                and layer.type() == QgsMapLayer.VectorLayer
-                and layer.geometryType() == QgsWkbTypes.PolygonGeometry
+                and layer.type() == Qgis.LayerType.Vector
+                and layer.geometryType() == Qgis.GeometryType.Polygon
             ):
                 self.layer_combo.addItem(layer.name(), layer.id())
         self.layer_combo.setCurrentIndex(max(0, self.layer_combo.findData(current)))
@@ -944,7 +938,7 @@ class WeatherExtractorDialog(QDialog):
         self.source_label.setText(label)
         for _, widget in self.source_pages.values():
             # Size the stack to the visible page only.
-            policy = QSizePolicy.Preferred if widget is current else QSizePolicy.Ignored
+            policy = QSizePolicy.Policy.Preferred if widget is current else QSizePolicy.Policy.Ignored
             widget.setSizePolicy(policy, policy)
         self.source_stack.setCurrentWidget(current)
         # Let the form lay the page out again (full width, the height of this page only).
@@ -983,7 +977,7 @@ class WeatherExtractorDialog(QDialog):
         selectable = (
             layer is not None
             and layer.isValid()
-            and layer.geometryType() == QgsWkbTypes.PolygonGeometry
+            and layer.geometryType() == Qgis.GeometryType.Polygon
         )
         self.subbasin_filter.setEnabled(selectable)
         if selectable:

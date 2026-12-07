@@ -299,29 +299,29 @@ class UsgsTab(QWidget):
         for c, column in enumerate(columns, start=1):
             table.horizontalHeaderItem(c).setToolTip(COLUMN_TOOLTIPS[column])
         table.verticalHeader().hide()
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        table.setSelectionMode(QAbstractItemView.NoSelection)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         table.verticalHeader().setMinimumSectionSize(ROW_HEIGHT)
         table.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
-        table.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         table.setWordWrap(False)
         # Show every row: the boxes must all be visible to choose from.
         height = table.horizontalHeader().sizeHint().height() + len(rows) * ROW_HEIGHT
         table.setFixedHeight(height + 2 * table.frameWidth() + 2)
         for r, row in enumerate(rows):
             name = QTableWidgetItem(row.label)
-            name.setData(Qt.UserRole, (ROW_TOGGLE, row.key))
-            name.setFlags(Qt.NoItemFlags)
+            name.setData(Qt.ItemDataRole.UserRole, (ROW_TOGGLE, row.key))
+            name.setFlags(Qt.ItemFlag.NoItemFlags)
             table.setItem(r, 0, name)
             for c, column in enumerate(columns, start=1):
                 item = QTableWidgetItem("" if column in row.columns else "n/a")
-                item.setTextAlignment(Qt.AlignCenter)
-                item.setData(Qt.UserRole, (row.key, column))
-                item.setFlags(Qt.NoItemFlags)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                item.setData(Qt.ItemDataRole.UserRole, (row.key, column))
+                item.setFlags(Qt.ItemFlag.NoItemFlags)
                 table.setItem(r, c, item)
         table.itemChanged.connect(self._item_changed)
         return table
@@ -343,15 +343,15 @@ class UsgsTab(QWidget):
         self._updating = True
         for table, r, toggle in self._row_toggles():
             cells = [table.item(r, c) for c in range(1, table.columnCount())]
-            usable = [cell for cell in cells if cell.flags() & Qt.ItemIsUserCheckable]
+            usable = [cell for cell in cells if cell.flags() & Qt.ItemFlag.ItemIsUserCheckable]
             if not usable:
-                toggle.setFlags(Qt.NoItemFlags)
-                toggle.setData(Qt.CheckStateRole, None)
+                toggle.setFlags(Qt.ItemFlag.NoItemFlags)
+                toggle.setData(Qt.ItemDataRole.CheckStateRole, None)
                 continue
-            toggle.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
-            checked = sum(cell.checkState() == Qt.Checked for cell in usable)
+            toggle.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+            checked = sum(cell.checkState() == Qt.CheckState.Checked for cell in usable)
             toggle.setCheckState(
-                Qt.Checked if checked == len(usable) else Qt.Unchecked if not checked else Qt.PartiallyChecked
+                Qt.CheckState.Checked if checked == len(usable) else Qt.CheckState.Unchecked if not checked else Qt.CheckState.PartiallyChecked
             )
         self._updating = False
 
@@ -387,13 +387,13 @@ class UsgsTab(QWidget):
         self._updating = True
         for item in self._cells():
             available = item.text() != "n/a"
-            item.setFlags(Qt.NoItemFlags)
-            item.setData(Qt.CheckStateRole, None)
-            item.setData(Qt.ForegroundRole, None)
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            item.setData(Qt.ItemDataRole.CheckStateRole, None)
+            item.setData(Qt.ItemDataRole.ForegroundRole, None)
             item.setText("" if available else "n/a")
         for _table, _row, toggle in self._row_toggles():
-            toggle.setFlags(Qt.NoItemFlags)
-            toggle.setData(Qt.CheckStateRole, None)
+            toggle.setFlags(Qt.ItemFlag.NoItemFlags)
+            toggle.setData(Qt.ItemDataRole.CheckStateRole, None)
         self._updating = False
         self._set_results_enabled(False)
         self.counter.setText("")
@@ -405,16 +405,16 @@ class UsgsTab(QWidget):
         self.inventory = inventory
         self._updating = True
         for item in self._cells():
-            row_key, column = item.data(Qt.UserRole)
+            row_key, column = item.data(Qt.ItemDataRole.UserRole)
             if item.text() == "n/a":
                 continue
             count = inventory.count(row_key, column)
             item.setText(f"{count:,}")
             if count:
-                item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
-                item.setCheckState(Qt.Checked)
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked)
             else:
-                item.setFlags(Qt.NoItemFlags)
+                item.setFlags(Qt.ItemFlag.NoItemFlags)
                 item.setForeground(QColor(150, 150, 150))
         self._updating = False
         self._update_row_toggles()
@@ -434,9 +434,9 @@ class UsgsTab(QWidget):
 
     def selection(self):
         return [
-            item.data(Qt.UserRole)
+            item.data(Qt.ItemDataRole.UserRole)
             for item in self._cells()
-            if item.flags() & Qt.ItemIsUserCheckable and item.checkState() == Qt.Checked
+            if item.flags() & Qt.ItemFlag.ItemIsUserCheckable and item.checkState() == Qt.CheckState.Checked
         ]
 
     def sample_sources(self):
@@ -450,12 +450,12 @@ class UsgsTab(QWidget):
             return
         if item.column() == 0:
             # Row box: apply its state to every available box of the row.
-            state = Qt.Unchecked if item.checkState() == Qt.Unchecked else Qt.Checked
+            state = Qt.CheckState.Unchecked if item.checkState() == Qt.CheckState.Unchecked else Qt.CheckState.Checked
             table = item.tableWidget()
             self._updating = True
             for c in range(1, table.columnCount()):
                 cell = table.item(item.row(), c)
-                if cell.flags() & Qt.ItemIsUserCheckable:
+                if cell.flags() & Qt.ItemFlag.ItemIsUserCheckable:
                     cell.setCheckState(state)
             self._updating = False
         self._update_row_toggles()
@@ -466,7 +466,7 @@ class UsgsTab(QWidget):
             return
         self._updating = True
         for item in self._cells():
-            row_key, column = item.data(Qt.UserRole)
+            row_key, column = item.data(Qt.ItemDataRole.UserRole)
             if column == "samples" and item.text() != "n/a":
                 item.setText(f"{self.inventory.count(row_key, column, self.sample_sources()):,}")
         self._updating = False
@@ -541,18 +541,18 @@ class UsgsTab(QWidget):
 
         requests = estimate_requests(self.inventory, settings)
         box = QMessageBox(
-            QMessageBox.Information,
+            QMessageBox.Icon.Information,
             "Large download",
             f"About {requests:,} downloads; this may take a while. A free API key makes it faster.",
             parent=self,
         )
-        run = box.addButton("Run anyway", QMessageBox.AcceptRole)
-        get_key = box.addButton("Get a free key", QMessageBox.HelpRole)
-        box.addButton(QMessageBox.Cancel)
+        run = box.addButton("Run anyway", QMessageBox.ButtonRole.AcceptRole)
+        get_key = box.addButton("Get a free key", QMessageBox.ButtonRole.HelpRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
         box.setDefaultButton(run)
         skip = QCheckBox("Don't show this again")
         box.setCheckBox(skip)
-        box.exec_()
+        box.exec()
         if skip.isChecked():
             QgsSettings().setValue(SKIP_KEY_NOTICE, True)
         if box.clickedButton() == get_key:

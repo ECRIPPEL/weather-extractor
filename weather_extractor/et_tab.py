@@ -233,7 +233,7 @@ class EtTab(QWidget):
         installed, signed_in, has_project = status
         mark = {True: "✓", False: "✗"}
         message = QMessageBox(
-            QMessageBox.Information,
+            QMessageBox.Icon.Information,
             "Google Earth Engine setup",
             f"{purpose} come from Google Earth Engine. "
             f"Complete the steps marked ✗, then press {action} again.\n\n"
@@ -246,17 +246,17 @@ class EtTab(QWidget):
             "      Then paste its ID in the 'Google Earth Engine\n"
             "      project' box of tab 5.\n\n"
             f"No Earth Engine access yet? Register a project at {REGISTER_URL}",
-            QMessageBox.Ok,
+            QMessageBox.StandardButton.Ok,
             self,
         )
-        manager = message.addButton("Open Plugin Manager", QMessageBox.ActionRole) if not installed else None
+        manager = message.addButton("Open Plugin Manager", QMessageBox.ButtonRole.ActionRole) if not installed else None
         known = stored_project()
         use_known = (
-            message.addButton(f"Use project '{known}'", QMessageBox.AcceptRole)
+            message.addButton(f"Use project '{known}'", QMessageBox.ButtonRole.AcceptRole)
             if known and not has_project
             else None
         )
-        message.exec_()
+        message.exec()
         clicked = message.clickedButton()
         if manager is not None and clicked == manager:
             from qgis.utils import iface

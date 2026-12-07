@@ -1,6 +1,7 @@
 [general]
 name=Weather Extractor
 qgisMinimumVersion=3.40
+qgisMaximumVersion=4.99
 description=Download weather and water data for your study area, directly in QGIS.
 version=2.5.3
 author=Weather Extractor contributors

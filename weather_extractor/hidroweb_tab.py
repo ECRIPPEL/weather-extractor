@@ -76,7 +76,7 @@ class HidrowebTab(QWidget):
         self.user.editingFinished.connect(lambda: QgsSettings().setValue(USER_KEY, self.user.text().strip()))
         self.password = QLineEdit()
         self.password.setPlaceholderText("Password")
-        self.password.setEchoMode(QLineEdit.Password)
+        self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.password.setToolTip("Password sent by ANA (not saved)")
         for field in (self.user, self.password):
             field.setMaximumWidth(120)
@@ -135,26 +135,26 @@ class HidrowebTab(QWidget):
         for c, name in enumerate(COLUMNS, start=1):
             table.horizontalHeaderItem(c).setToolTip(COLUMN_TOOLTIPS[name])
         table.verticalHeader().hide()
-        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        table.setSelectionMode(QAbstractItemView.NoSelection)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         table.verticalHeader().setMinimumSectionSize(ROW_HEIGHT)
         table.verticalHeader().setDefaultSectionSize(ROW_HEIGHT)
-        table.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
-        table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         height = table.horizontalHeader().sizeHint().height() + len(ROWS) * ROW_HEIGHT
         table.setFixedHeight(height + 2 * table.frameWidth() + 2)
         for r, row in enumerate(ROWS):
             name = QTableWidgetItem(row.label)
-            name.setFlags(Qt.ItemIsEnabled)
+            name.setFlags(Qt.ItemFlag.ItemIsEnabled)
             table.setItem(r, 0, name)
             for c, column in enumerate(COLUMNS, start=1):
                 item = QTableWidgetItem("")
-                item.setTextAlignment(Qt.AlignCenter)
-                item.setData(Qt.UserRole, (row.key, column))
-                item.setFlags(Qt.NoItemFlags)
+                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                item.setData(Qt.ItemDataRole.UserRole, (row.key, column))
+                item.setFlags(Qt.ItemFlag.NoItemFlags)
                 table.setItem(r, c, item)
         table.itemChanged.connect(self._item_changed)
         return table
@@ -189,9 +189,9 @@ class HidrowebTab(QWidget):
         self.preview.remove()
         self._updating = True
         for item in self._cells():
-            item.setFlags(Qt.NoItemFlags)
-            item.setData(Qt.CheckStateRole, None)
-            item.setData(Qt.ForegroundRole, None)
+            item.setFlags(Qt.ItemFlag.NoItemFlags)
+            item.setData(Qt.ItemDataRole.CheckStateRole, None)
+            item.setData(Qt.ItemDataRole.ForegroundRole, None)
             item.setText("")
         self._updating = False
         self._set_results_enabled(False)
@@ -205,14 +205,14 @@ class HidrowebTab(QWidget):
         self.inventory = inventory
         self._updating = True
         for item in self._cells():
-            row_key, column = item.data(Qt.UserRole)
+            row_key, column = item.data(Qt.ItemDataRole.UserRole)
             count = inventory.count(row_key, column)
             item.setText(f"{count:,}")
             if count:
-                item.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
-                item.setCheckState(Qt.Checked)
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+                item.setCheckState(Qt.CheckState.Checked)
             else:
-                item.setFlags(Qt.NoItemFlags)
+                item.setFlags(Qt.ItemFlag.NoItemFlags)
                 item.setForeground(QColor(150, 150, 150))
         self._updating = False
         self._set_results_enabled(True)
@@ -235,9 +235,9 @@ class HidrowebTab(QWidget):
 
     def selection(self):
         return [
-            item.data(Qt.UserRole)
+            item.data(Qt.ItemDataRole.UserRole)
             for item in self._cells()
-            if item.flags() & Qt.ItemIsUserCheckable and item.checkState() == Qt.Checked
+            if item.flags() & Qt.ItemFlag.ItemIsUserCheckable and item.checkState() == Qt.CheckState.Checked
         ]
 
     def _item_changed(self, _item):
@@ -308,10 +308,10 @@ class HidrowebTab(QWidget):
             self,
             "Large download",
             f"About {requests:,} downloads from ANA; this may take a while. Continue?",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
         )
-        return answer == QMessageBox.Yes
+        return answer == QMessageBox.StandardButton.Yes
 
     def set_running(self, running):
         for widget in (self.start_date, self.end_date, self.margin_km, self.user, self.password, self.check_button):

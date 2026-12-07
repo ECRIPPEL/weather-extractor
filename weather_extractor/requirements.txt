@@ -2,7 +2,7 @@
 # NumPy, pandas, Shapely, requests, tzdata, and GDAL/osgeo are supplied by QGIS;
 # QGIS/PyQt and GDAL bindings must remain compatible with the host QGIS installation.
 # Keep the dataset-specific dependencies and their transitive dependencies pinned here because
-# dependencies.py and scripts/build_zip.py install this list with --no-deps.
+# dependencies.py installs this list with --no-deps (also into tests/libraries for the tests).
 xarray==2025.1.2
 zarr==2.18.7
 numcodecs==0.15.1
