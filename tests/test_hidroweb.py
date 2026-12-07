@@ -1,13 +1,8 @@
 """Offline checks of the HidroWeb tab logic with a fake ANA service."""
 
 from pathlib import Path
-import sys
 import tempfile
 import unittest
-
-_VENDOR = Path(__file__).resolve().parents[1] / "weather_extractor" / "vendor"
-if _VENDOR.is_dir() and str(_VENDOR) not in sys.path:
-    sys.path.append(str(_VENDOR))
 
 import pandas as pd
 import shapely

@@ -221,6 +221,50 @@ def point_station_name(site_id, prefix="aorc"):
     return f"{prefix}_{site_stem(site_id)}"
 
 
+def keep_cells_with_data(window, stations, labels, has_data, dataset_name):
+    """Leave out the cells without data (over the sea, or outside the dataset) and the stations
+    left with no cell. Station names stay, so 'Check available data' and Run list the same ones.
+
+    Returns the window, stations, and labels kept, and the names of the stations left out.
+    """
+    labels = np.asarray(labels)
+    has_data = np.asarray(has_data, dtype=bool)
+    if has_data.all():
+        return window, stations, labels, []
+    counts = np.bincount(labels[has_data], minlength=len(stations))
+    keep = counts > 0
+    if not keep.any():
+        raise ValueError(
+            f"The area has no {dataset_name} data: its cells are over the sea or outside the dataset."
+        )
+    renumber = np.cumsum(keep) - 1
+    window = GridWindow(
+        window.lat_indices[has_data], window.lon_indices[has_data], window.lons[has_data], window.lats[has_data]
+    )
+    kept = [dict(station, cells=int(count)) for station, count, kept in zip(stations, counts, keep) if kept]
+    left_out = [station["station"] for station, kept in zip(stations, keep) if not kept]
+    return window, kept, renumber[labels[has_data]], left_out
+
+
+def cells_with_data(dataset, window, name):
+    """Window cells with a value of ``name`` in the first hour of an AORC archive year.
+
+    Reads that hour only in the archive chunks that hold the cells; cells over the sea or
+    outside the AORC coverage have no value.
+    """
+    rows, cols = np.asarray(window.lat_indices), np.asarray(window.lon_indices)
+    found = np.zeros(len(rows), dtype=bool)
+    _, row_chunk, col_chunk = _chunk_shape(dataset, name)
+    groups = {}
+    for index, (row, col) in enumerate(zip(rows, cols)):
+        groups.setdefault((row // row_chunk, col // col_chunk), []).append(index)
+    for members in groups.values():
+        r, c = rows[members], cols[members]
+        block = _read_variable(dataset, name, slice(0, 1), slice(r.min(), r.max() + 1), slice(c.min(), c.max() + 1))
+        found[members] = np.isfinite(block[0, r - r.min(), c - c.min()])
+    return found
+
+
 def select_stations(window, stations, labels, names):
     """Keep only the stations named in ``names`` (those selected on the map) and their cells."""
     wanted = set(names)
@@ -970,6 +1014,8 @@ class OutputWriter:
         )
         self.latitudes = np.array([station["lat"] for station in stations], dtype=float)
         self.longitudes = np.array([station["lon"] for station in stations], dtype=float)
+        # Stations that got at least one value; the others are removed at the end.
+        self.has_data = np.zeros(len(stations), dtype=bool)
 
     def _csv_path(self, station, step):
         return self.output_dir / f"{station['station']}_{step}.csv"
@@ -1005,17 +1051,47 @@ class OutputWriter:
                             f"{self.year_count:4d}{step:10d}{station['lat']:10.5f}"
                             f"{station['lon']:11.5f}{station['elev_m']:10.2f}\n"
                         )
-            for variable in self.swat_variables:
-                extension = SWAT_EXTENSIONS[variable]
-                with (self.swat_dir / f"{extension}.cli").open(
-                    "w", encoding="utf-8", newline="\n"
-                ) as file_obj:
-                    file_obj.write(f"{extension}.cli: {self.source} station files\n")
-                    file_obj.write("filename\n")
-                    for station in self.stations:
-                        file_obj.write(f"{station['station']}.{extension}\n")
+            self._write_cli()
+
+    def _write_cli(self):
+        """SWAT+ lists of station files, one per variable."""
+        for variable in self.swat_variables:
+            extension = SWAT_EXTENSIONS[variable]
+            with (self.swat_dir / f"{extension}.cli").open(
+                "w", encoding="utf-8", newline="\n"
+            ) as file_obj:
+                file_obj.write(f"{extension}.cli: {self.source} station files\n")
+                file_obj.write("filename\n")
+                for station in self.stations:
+                    file_obj.write(f"{station['station']}.{extension}\n")
+
+    def drop_stations_without_data(self):
+        """Delete the files of the stations that got no value at all (cells over the sea, or
+        outside the dataset) and leave them out of the statistics and SWAT+ lists.
+
+        Returns the names removed. When no station has a value (for instance a period that is
+        not published yet), nothing is removed, so the gap stays visible.
+        """
+        if self.has_data.all() or not self.has_data.any():
+            return []
+        removed = [station for station, found in zip(self.stations, self.has_data) if not found]
+        for station in removed:
+            for step in self.timesteps:
+                self._csv_path(station, step).unlink(missing_ok=True)
+            if self.write_swat:
+                for variable in self.swat_variables:
+                    self._swat_path(station, variable).unlink(missing_ok=True)
+        self.stations = [station for station, found in zip(self.stations, self.has_data) if found]
+        self.has_data = np.ones(len(self.stations), dtype=bool)
+        if self.write_swat:
+            self._write_cli()
+        return [station["station"] for station in removed]
 
     def write_year(self, hours, series):
+        for values in series.values():
+            values = np.asarray(values, dtype=float)
+            if values.ndim == 2 and values.shape[1] == len(self.has_data):
+                self.has_data |= np.isfinite(values).any(axis=0)
         swat_hourly = self.write_swat and self.swat_pcp_step == "hourly" and "pcp" in self.variables
         dates, daily = (
             daily_from_hourly(hours, series, self.timezone, self.latitudes)
@@ -1111,6 +1187,7 @@ class OutputWriter:
         summary_path = self.output_dir / "weather_statistics.csv"
         frame = pd.concat([statistics.frame() for statistics in self.statistics.values()], ignore_index=True)
         order = {station["station"]: index for index, station in enumerate(self.stations)}
+        frame = frame[frame["station"].isin(order)]
         frame.sort_values("station", key=lambda names: names.map(order), kind="stable").to_csv(
             summary_path, index=False
         )
@@ -1301,11 +1378,14 @@ def extract_aorc(
             points,
         )
         chunks = _chunk_shape(first_dataset, archive_variables(variables)[0])
+        on_grid = len(stations)
+        # As 'Check available data': cells without AORC data (over the sea) are left out.
+        has_data = cells_with_data(first_dataset, window, archive_variables(variables)[0])
     finally:
         close = getattr(first_dataset, "close", None)
         if close:
             close()
-    on_grid = len(stations)
+    window, stations, labels, off_data = keep_cells_with_data(window, stations, labels, has_data, "AORC")
     if settings.get("station_ids") is not None:
         window, stations, labels = select_stations(window, stations, labels, settings["station_ids"])
     layout = _Layout(window, stations, labels, chunks)
@@ -1317,6 +1397,11 @@ def extract_aorc(
     skipped = len(points) - on_grid
     if settings["grid_mode"] in POINT_MODES and skipped:
         warnings.append(f"{skipped} point(s) lie outside the AORC grid and were left out.")
+    if off_data:
+        warnings.append(
+            f"{len(off_data)} station(s) have no AORC data (over the sea or outside the AORC coverage) "
+            "and were left out."
+        )
     if uncovered:
         warnings.append(
             f"The elevation raster has no value at {len(uncovered)} station(s); "
@@ -1395,6 +1480,15 @@ def extract_aorc(
 
     if progress:
         progress(100.0, "Writing statistics and README...")
+    # Stations with no value at all (outside the AORC coverage) leave every output.
+    removed = writer.drop_stations_without_data()
+    if removed:
+        stations = writer.stations
+        locations_path, gpkg_path = write_station_locations(stations, output_dir, settings.get("target_crs"))
+        warnings.append(
+            f"{len(removed)} station(s) had no AORC values (outside the AORC coverage, for example over "
+            "the sea) and were removed from the files and the station layers."
+        )
     summary_path = writer.finish()
     manifest = output_dir / "README.txt"
     selected = ", ".join(VARIABLE_LABELS[variable] for variable in variables)
@@ -1454,6 +1548,7 @@ def extract_aorc(
         progress(100.0, "Extraction complete")
     return {
         "station_count": len(stations),
+        "removed": removed,
         "summary": summary_path,
         "locations": locations_path,
         "gpkg": gpkg_path,

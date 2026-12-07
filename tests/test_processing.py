@@ -1,13 +1,8 @@
 """Offline checks with synthetic AORC archives (no QGIS GUI or AWS access)."""
 
 from pathlib import Path
-import sys
 import tempfile
 import unittest
-
-_VENDOR = Path(__file__).resolve().parents[1] / "weather_extractor" / "vendor"
-if _VENDOR.is_dir() and str(_VENDOR) not in sys.path:
-    sys.path.append(str(_VENDOR))
 
 import numpy as np
 import pandas as pd
@@ -428,6 +423,41 @@ class ExtractionTests(unittest.TestCase):
                          ["GHCN-US1XX0003", "GHCN-USC00000001", "USGS-0002"])
         datasource = None
 
+    def test_cells_without_data_are_left_out(self):
+        base = make_opener(variables=["APCP_surface"])
+
+        def opener(year):
+            dataset = base(year)
+            dataset["APCP_surface"].values[:, :, 4] = np.nan  # the last column is "sea"
+            return dataset
+
+        result = aorc.extract_aorc(
+            settings(self.output, grid_mode="original", variables=["pcp"], write_swat=True), aoi(), dataset_opener=opener
+        )
+        self.assertEqual(result["station_count"], 20)
+        self.assertIn("5 station(s) have no AORC data", result["warnings"][0])
+        names = pd.read_csv(self.output / "station_locations.csv")["station"].tolist()
+        self.assertEqual(len(names), 20)
+        self.assertFalse({"aorc_005", "aorc_010", "aorc_025"} & set(names))
+        self.assertFalse((self.output / "aorc_005_daily.csv").exists())
+        self.assertNotIn("aorc_005", (self.output / "swatplus_weather" / "pcp.cli").read_text())
+
+    def test_writer_removes_stations_that_got_no_value(self):
+        stations = [{"station": f"st_{n}", "lat": 30.0, "lon": -97.0, "elev_m": 10.0} for n in range(3)]
+        writer = aorc.OutputWriter(stations, self.output, settings(self.output, variables=["pcp"], write_swat=True),
+                                   ["pcp"], "UTC")
+        writer.start()
+        hours = pd.date_range("2021-01-01", periods=48, freq="h", tz="UTC")
+        values = np.ones((48, 3))
+        values[:, 1] = np.nan
+        writer.write_year(hours, {"pcp_mm": values})
+        self.assertEqual(writer.drop_stations_without_data(), ["st_1"])
+        summary = pd.read_csv(writer.finish())
+        self.assertEqual(sorted(summary["station"].unique()), ["st_0", "st_2"])
+        self.assertFalse((self.output / "st_1_daily.csv").exists())
+        self.assertFalse((self.output / "swatplus_weather" / "st_1.pcp").exists())
+        self.assertNotIn("st_1", (self.output / "swatplus_weather" / "pcp.cli").read_text())
+
     def test_only_selected_stations_are_downloaded(self):
         result = aorc.extract_aorc(
             settings(self.output, grid_mode="original", variables=["pcp"], station_ids=["aorc_002", "aorc_007"]),
@@ -474,7 +504,8 @@ class ExtractionTests(unittest.TestCase):
 
         def logged_read(dataset, name, time_slice, lat_slice, lon_slice):
             archive = str(dataset.time.values[0])
-            reads.append((archive, name, time_slice.start, lat_slice.start, lon_slice.start))
+            # time_slice.stop tells the one-hour land/sea check from the data reads.
+            reads.append((archive, name, time_slice.start, time_slice.stop, lat_slice.start, lon_slice.start))
             return original_read(dataset, name, time_slice, lat_slice, lon_slice)
 
         options = dict(grid_mode="block", block_km=5.0, variables=["pcp"], write_swat=False)
@@ -494,7 +525,7 @@ class ExtractionTests(unittest.TestCase):
             aorc.ARCHIVE_CHUNKS = original_chunks
             aorc._read_variable = original_read
 
-        self.assertGreater(len({read[3:] for read in reads}), 1)
+        self.assertGreater(len({read[4:] for read in reads}), 1)
         self.assertEqual(len(reads), len(set(reads)))
         for path in (self.output / "one").glob("*_daily.csv"):
             pd.testing.assert_frame_equal(

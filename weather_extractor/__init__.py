@@ -1,6 +1,6 @@
 from .dependencies import add_to_path
 
-# NOAA AORC support dependencies: vendor/ (full ZIP, tests) or first-use installation.
+# NOAA AORC support dependencies, installed on first use.
 add_to_path()
 
 

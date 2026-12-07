@@ -27,9 +27,11 @@ from .aoi_selection import union_polygon_features
 
 # Ask for confirmation above this many stations.
 LARGE_STATION_COUNT = 200
-CELLS_PER_SQUARE_DEGREE = {"aorc": 120 * 120, "era5land": 10 * 10}
+CELLS_PER_SQUARE_DEGREE = {"aorc": 120 * 120, "era5land": 10 * 10, "chirps_rnl": 20 * 20, "chirps_sat": 20 * 20}
 # Name of each gridded dataset in task titles, messages, and layer names.
-GRIDDED_NAMES = {"aorc": "AORC", "era5land": "ERA5-Land"}
+GRIDDED_NAMES = {"aorc": "AORC", "era5land": "ERA5-Land", "chirps_rnl": "CHIRPS 3.0 RNL", "chirps_sat": "CHIRPS 3.0 SAT"}
+# Colour of the preview stations of each gridded dataset.
+PREVIEW_COLORS = {"aorc": "31,120,180", "era5land": "106,61,154", "chirps_rnl": "51,160,44", "chirps_sat": "51,160,44"}
 KM_PER_DEGREE = 111.195
 # Supplied by QGIS; NOAA AORC support dependencies (xarray, zarr...) are installed on first use.
 GRIDDED_MODULES = ["numpy", "pandas", "shapely", "tzdata", "osgeo"]
@@ -257,20 +259,21 @@ class WeatherExtractorPlugin:
                 return
 
         try:
-            if settings.get("dataset") == "era5land":
-                from .era5_processing import grid_projection
-                from .et_processing import _with_retries, connect, import_earth_engine
+            dataset = settings.get("dataset", "aorc")
+            if dataset != "aorc":
+                from .et_processing import connect, import_earth_engine
                 from .et_tab import earth_engine_library_paths
 
                 ee = import_earth_engine(earth_engine_library_paths())
                 project = settings["et"]["project"]
 
                 def function(progress, is_canceled):
-                    connect(ee, project, progress)
-                    projection = _with_retries(lambda: grid_projection(ee), is_canceled)
                     from .grid_preview import build_preview
 
-                    return build_preview(settings, geometry, projection=projection)
+                    connect(ee, project, progress)
+                    projection, fetcher = self._earth_engine_access(ee, dataset, is_canceled)
+                    progress(50.0, f"Finding the {GRIDDED_NAMES[dataset]} cells over land...")
+                    return build_preview(settings, geometry, projection=projection, fetcher=fetcher)
             else:
                 from .grid_preview import build_preview
 
@@ -345,7 +348,8 @@ class WeatherExtractorPlugin:
                 dialog.set_progress(0, "Ready to extract.")
                 return
 
-        if settings.get("dataset") == "era5land":
+        if settings.get("dataset", "aorc") != "aorc":
+            from .chirps_processing import extract_chirps
             from .era5_processing import extract_era5
             from .et_processing import import_earth_engine
             from .et_tab import earth_engine_library_paths
@@ -358,10 +362,11 @@ class WeatherExtractorPlugin:
                 dialog.set_progress(0, "Ready to extract.")
                 QMessageBox.critical(self.iface.mainWindow(), "Google Earth Engine unavailable", str(exc))
                 return
-            era5_settings = dict(settings, project=settings["et"]["project"])
+            ee_settings = dict(settings, project=settings["et"]["project"])
+            extract = extract_era5 if settings["dataset"] == "era5land" else extract_chirps
 
             def function(progress, is_canceled):
-                return extract_era5(era5_settings, geometry, progress=progress, is_canceled=is_canceled, ee_module=ee)
+                return extract(ee_settings, geometry, progress=progress, is_canceled=is_canceled, ee_module=ee)
         else:
             from .aorc_processing import extract_aorc
 
@@ -706,6 +711,24 @@ class WeatherExtractorPlugin:
         )
 
     @staticmethod
+    def _earth_engine_access(ee, dataset, is_canceled):
+        """(projection, fetcher) of a gridded dataset read through Earth Engine."""
+        if dataset != "era5land":
+            from .chirps_processing import earth_engine_access
+
+            return earth_engine_access(ee, dataset, is_canceled)
+        from .era5_processing import grid_projection, region_table
+        from .et_processing import _with_retries
+
+        projection = _with_retries(lambda: grid_projection(ee), is_canceled)
+        crs, transform = projection
+
+        def fetcher(points, start, end, bands):
+            return region_table(ee, crs, transform, points, start, end, bands)
+
+        return projection, fetcher
+
+    @staticmethod
     def _estimate_station_count(settings, geometry):
         mode = settings["grid_mode"]
         if settings.get("station_ids") is not None:
@@ -809,7 +832,7 @@ class WeatherExtractorPlugin:
             features.append(feature)
         layer.dataProvider().addFeatures(features)
         layer.updateExtents()
-        color = "31,120,180" if result["dataset"] == "aorc" else "106,61,154"
+        color = PREVIEW_COLORS[result["dataset"]]
         layer.renderer().setSymbol(
             QgsMarkerSymbol.createSimple({"name": "circle", "color": color, "size": "2.6"})
         )

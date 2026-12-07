@@ -25,6 +25,7 @@ from .aorc_processing import (
     OutputWriter,
     build_layout,
     has_fixed_offset,
+    keep_cells_with_data,
     POINT_MODES,
     describe_points,
     output_timesteps,
@@ -68,6 +69,9 @@ HEADER_COLUMNS = 4  # id, longitude, latitude, time
 GRID_MARGIN_DEG = 0.2
 YEAR_WORKERS = 4
 HOUR = pd.Timedelta(hours=1)
+# Land and sea cells: ERA5-Land has values over land only; one hour of this band tells them apart.
+LAND_MASK_TIME = pd.Timestamp("2020-01-01", tz="UTC")
+MASK_BAND = "temperature_2m"
 GRID_DESCRIPTIONS = {
     "original": "original ERA5-Land grid, one station per 0.1 degree (~9-11 km) cell",
     "single": "centroid of the area of interest, the ERA5-Land cell nearest to it",
@@ -112,9 +116,9 @@ class Grid:
 # -- Earth Engine requests -------------------------------------------------------
 
 
-def grid_projection(ee):
-    """(crs, transform) of the ERA5-Land images."""
-    projection = ee.ImageCollection(COLLECTION).first().select("temperature_2m").projection().getInfo()
+def grid_projection(ee, collection=COLLECTION, band=MASK_BAND):
+    """(crs, transform) of the images of an Earth Engine collection (ERA5-Land by default)."""
+    projection = ee.ImageCollection(collection).first().select(band).projection().getInfo()
     return projection["crs"], projection["transform"]
 
 
@@ -123,9 +127,9 @@ def _ms(timestamp):
     return int(timestamp.value // 1_000_000)
 
 
-def region_table(ee, crs, transform, points, start, end, bands):
-    """getRegion table (header row first) of the hourly images in [start, end) at ``points``."""
-    collection = ee.ImageCollection(COLLECTION).filterDate(_ms(start), _ms(end)).select(bands)
+def region_table(ee, crs, transform, points, start, end, bands, collection=COLLECTION):
+    """getRegion table (header row first) of the images in [start, end) at ``points``."""
+    collection = ee.ImageCollection(collection).filterDate(_ms(start), _ms(end)).select(bands)
     geometry = ee.Geometry.MultiPoint([[float(lon), float(lat)] for lon, lat in points])
     return collection.getRegion(geometry, None, crs, transform).getInfo()
 
@@ -147,6 +151,34 @@ def request_plan(cell_count, band_count, start, end):
             plan.append((first, last, window, stop))
             window = stop
     return plan
+
+
+def sample_cells(grid, window):
+    """The ERA5-Land cells of a window, each once even when points share it.
+
+    Returns the cell keys (row, col), their index, the index of each window cell, and their
+    (lon, lat) centers.
+    """
+    keys = list(dict.fromkeys(zip(grid.rows[window.lat_indices], grid.cols[window.lon_indices])))
+    cell_index = {key: index for index, key in enumerate(keys)}
+    cell_of_window = np.array(
+        [cell_index[key] for key in zip(grid.rows[window.lat_indices], grid.cols[window.lon_indices])], dtype=int
+    )
+    lookup = {(row, col): (lon, lat) for row, lat in zip(grid.rows, grid.latitude)
+              for col, lon in zip(grid.cols, grid.longitude) if (row, col) in cell_index}
+    return keys, cell_index, cell_of_window, [lookup[key] for key in keys]
+
+
+def land_cells(fetcher, grid, cell_index, points, is_canceled=None):
+    """Cells of ``points`` with ERA5-Land data. ERA5-Land has no values over the sea, so one
+    hour of one band tells land from sea (the same hour for every period)."""
+    is_canceled = is_canceled or (lambda: False)
+    found = np.zeros(len(points), dtype=bool)
+    end = LAND_MASK_TIME + HOUR
+    for first, last, start, stop in request_plan(len(points), 1, LAND_MASK_TIME, end):
+        table = _with_retries(lambda: fetcher(points[first:last], start, stop, [MASK_BAND]), is_canceled)
+        found |= np.isfinite(place(table, grid, cell_index, LAND_MASK_TIME, 1, [MASK_BAND])[MASK_BAND][0])
+    return found
 
 
 # -- Hourly values -----------------------------------------------------------------
@@ -294,17 +326,18 @@ def extract_era5(settings, aoi_geometry, progress=None, is_canceled=None, ee_mod
         step=grid.step, prefix=PREFIX,
     )
     on_grid = len(stations)
+    # As 'Check available data': cells over the sea (no ERA5-Land data) are left out first.
+    report(4.5, "Finding the ERA5-Land cells over land...")
+    _, cell_index, cell_of_window, points = sample_cells(grid, window)
+    land = land_cells(fetcher, grid, cell_index, points, is_canceled)
+    window, stations, labels, over_sea = keep_cells_with_data(
+        window, stations, labels, land[cell_of_window], "ERA5-Land"
+    )
     if settings.get("station_ids") is not None:
         window, stations, labels = select_stations(window, stations, labels, settings["station_ids"])
     labels = np.asarray(labels)
     # Cells to sample: each one once, even when points share it.
-    keys = list(dict.fromkeys(zip(grid.rows[window.lat_indices], grid.cols[window.lon_indices])))
-    cell_index = {key: index for index, key in enumerate(keys)}
-    cell_of_window = np.array([cell_index[key] for key in zip(grid.rows[window.lat_indices],
-                                                               grid.cols[window.lon_indices])])
-    lookup = {(row, col): (lon, lat) for row, lat in zip(grid.rows, grid.latitude)
-              for col, lon in zip(grid.cols, grid.longitude) if (row, col) in cell_index}
-    points = [lookup[key] for key in keys]
+    keys, cell_index, cell_of_window, points = sample_cells(grid, window)
     bands = list(dict.fromkeys(band for variable in variables for band in BANDS[variable]))
 
     elevations, uncovered = sample_elevations(stations, settings.get("dem_path", ""))
@@ -314,6 +347,8 @@ def extract_era5(settings, aoi_geometry, progress=None, is_canceled=None, ee_mod
     skipped = len(stations_at) - on_grid
     if settings["grid_mode"] in POINT_MODES and skipped:
         warnings.append(f"{skipped} point(s) lie outside the ERA5-Land grid and were left out.")
+    if over_sea:
+        warnings.append(f"{len(over_sea)} station(s) over the sea have no ERA5-Land data and were left out.")
     if uncovered:
         warnings.append(f"The elevation raster has no value at {len(uncovered)} station(s); their elevation was written as -99.")
 
@@ -370,6 +405,19 @@ def extract_era5(settings, aoi_geometry, progress=None, is_canceled=None, ee_mod
                 raw[band][filled] = placed[band][filled]
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
+    # ERA5-Land covers land only: stations with no value at all (cells over the sea) leave every output.
+    removed = writer.drop_stations_without_data()
+    if removed:
+        stations = writer.stations
+        total_hours = sum(int((spans[year][1] - spans[year][0]) / HOUR) for year in years)
+        missing_hours -= len(removed) * total_hours
+        locations_path, gpkg_path = write_station_locations(
+            stations, output_dir, settings.get("target_crs"), prefix=PREFIX, step=grid.step
+        )
+        warnings.append(
+            f"{len(removed)} station(s) had no ERA5-Land values (cells over the sea) and were removed "
+            "from the files and the station layers."
+        )
     if missing_hours:
         warnings.append(
             f"{missing_hours} station-hour(s) have no ERA5-Land value (cells over water, or hours not "
@@ -385,6 +433,7 @@ def extract_era5(settings, aoi_geometry, progress=None, is_canceled=None, ee_mod
     return {
         "dataset": "era5land",
         "station_count": len(stations),
+        "removed": removed,
         "summary": summary_path,
         "locations": locations_path,
         "gpkg": gpkg_path,

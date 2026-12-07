@@ -13,11 +13,32 @@ STEP = 1.0 / 120.0
 PROJECTION = ("EPSG:4326", [0.1, 0, -180.05, 0, -0.1, 90.05])
 
 
+class FakeVariable:
+    """One hour of an archive variable; the columns in ``sea`` have no value."""
+
+    encoding = {}
+
+    def __init__(self, sea):
+        self.sea = sea
+
+    def isel(self, time, latitude, longitude):
+        rows, cols = range(3)[latitude], range(3)[longitude]
+        values = np.ones((1, len(rows), len(cols)))
+        for index, col in enumerate(cols):
+            if col in self.sea:
+                values[:, :, index] = np.nan
+        return SimpleNamespace(values=values)
+
+
 class FakeArchive:
-    def __init__(self):
+    def __init__(self, sea=()):
         self.latitude = SimpleNamespace(values=np.array([30.0, 30.0 + STEP, 30.0 + 2 * STEP]))
         self.longitude = SimpleNamespace(values=np.array([-97.0, -97.0 + STEP, -97.0 + 2 * STEP]))
         self.closed = False
+        self.sea = sea
+
+    def __getitem__(self, name):
+        return FakeVariable(self.sea)
 
     def close(self):
         self.closed = True
@@ -72,6 +93,12 @@ class GridPreviewTests(unittest.TestCase):
             )
             self.assertEqual(len(result["stations"]), 1)
             self.assertEqual(result["stations"][0]["station"], "aorc_gauge_001")
+
+    def test_stations_without_data_are_not_shown(self):
+        area = shapely.box(-97.0 - STEP / 2, 30.0 - STEP / 2, -97.0 + 2.5 * STEP, 30.0 + 2.5 * STEP)  # 3 x 3 cells
+        result = build_preview(settings(), area, dataset_opener=lambda _year: FakeArchive(sea=(2,)))
+        self.assertEqual(len(result["stations"]), 6, "the third column is over the sea")
+        self.assertTrue(result["headline"].startswith("Found 6 AORC station(s)"))
 
     def test_era5_single_station_uses_the_selected_grid_cell(self):
         result = build_preview(

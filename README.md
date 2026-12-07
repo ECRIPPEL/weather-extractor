@@ -20,8 +20,6 @@ Alternatively, download `Weather_Extractor-2.5.3.zip` from [Releases](https://gi
 
 On first use of NOAA AORC, the plugin installs the required Python packages into your QGIS profile. This usually takes about a minute and requires access to PyPI.
 
-For computers that cannot access PyPI, use the `-win-full.zip` release. This package includes the AORC dependencies for **Windows x64 with Python 3.12**, avoiding package downloads on first use. An internet connection is still required to download the hydroclimatic data.
-
 ### Google Earth Engine
 
 ERA5-Land and the Remote Sensing tab require:
@@ -136,7 +134,6 @@ Observed daily series include every day in the requested period, using `-99` for
 - **QGIS 3.40 or later**, tested on Windows.
 - Internet access is required to retrieve data.
 - ERA5-Land and remote sensing downloads require Google Earth Engine.
-- The bundled `-win-full.zip` package requires Windows x64 and Python 3.12.
 - Geographic coverage varies by dataset; see the workflow sections above.
 
 ## Citation
@@ -165,7 +162,7 @@ Outputs are derived data. Weather Extractor is not affiliated with or endorsed b
 
 ### Dependencies
 
-`weather_extractor/requirements.txt` contains the pinned AORC dependencies used by both the first-use installer and the vendor builder.
+`weather_extractor/requirements.txt` contains the pinned AORC dependencies used by the first-use installer and by the tests.
 
 The plugin relies on the QGIS environment for NumPy, pandas, Shapely, requests, tzdata and GDAL, as well as the QGIS and PyQt bindings.
 
@@ -177,14 +174,18 @@ python scripts/build_zip.py
 
 This creates `dist/Weather_Extractor-<version>.zip` without compiled files, as required by the QGIS plugin repository.
 
-Use `--full` to also create a package containing the AORC dependencies for Windows x64 and Python 3.12.
-
 ### Tests
 
 Run the offline tests using the Python environment supplied with QGIS. Adjust the path to match your installation:
 
 ```powershell
 & 'C:\Program Files\QGIS 3.40.x\bin\python-qgis-ltr.bat' -m unittest discover -s tests -t . -v
+```
+
+The AORC tests also need the AORC dependencies. Install them once into `tests/libraries` (not kept in git) with the plugin's own installer:
+
+```powershell
+& 'C:\Program Files\QGIS 3.40.x\bin\python-qgis-ltr.bat' -c "from weather_extractor.dependencies import install; install('tests/libraries')"
 ```
 
 ## License

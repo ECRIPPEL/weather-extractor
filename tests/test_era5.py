@@ -1,13 +1,8 @@
 """Offline checks of the ERA5-Land extraction with a fake Earth Engine."""
 
 from pathlib import Path
-import sys
 import tempfile
 import unittest
-
-_VENDOR = Path(__file__).resolve().parents[1] / "weather_extractor" / "vendor"
-if _VENDOR.is_dir() and str(_VENDOR) not in sys.path:
-    sys.path.append(str(_VENDOR))
 
 import numpy as np
 import pandas as pd
@@ -69,6 +64,12 @@ def settings(output_dir, **overrides):
     return values
 
 
+def data_requests(fetcher):
+    """Requests of weather values; the land/sea check asks one band for one hour."""
+    return [request for request in fetcher.requests
+            if not (request[3] == [era5.MASK_BAND] and request[2] - request[1] == era5.HOUR)]
+
+
 class Era5Tests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -85,7 +86,7 @@ class Era5Tests(unittest.TestCase):
     def test_units_daily_values_and_files(self):
         result, fetcher = self.run_era5()
         self.assertEqual(result["station_count"], 1)
-        self.assertEqual(len(fetcher.requests), 1, "one station, one request for the year")
+        self.assertEqual(len(data_requests(fetcher)), 1, "one station, one request for the year")
         daily = pd.read_csv(self.output / "era5_centroid_daily.csv")
         self.assertEqual(len(daily), 365)
         self.assertAlmostEqual((daily["lon"].iloc[0], daily["lat"].iloc[0])[0], -53.8, places=6)
@@ -135,7 +136,7 @@ class Era5Tests(unittest.TestCase):
         self.assertEqual(result["station_count"], 16)
         locations = pd.read_csv(self.output / "station_locations.csv")
         self.assertEqual(locations["era5_cells"].sum(), 16)
-        self.assertEqual(sum(count for count, *_ in fetcher.requests), 16, "every cell asked once")
+        self.assertEqual(sum(count for count, *_ in data_requests(fetcher)), 16, "every cell asked once")
         result, _ = self.run_era5(area=area, grid_mode="block", block_km=50.0, variables=["pcp"])
         self.assertEqual(result["station_count"], 1)
         daily = pd.read_csv(self.output / "era5_50km_001_daily.csv")
@@ -145,11 +146,11 @@ class Era5Tests(unittest.TestCase):
         points = [
             {"site_id": "Santa Maria", "lon": -53.81, "lat": -29.71},
             {"site_id": "point_2", "lon": -53.79, "lat": -29.69},  # same cell
-            {"site_id": "far", "lon": -53.31, "lat": -29.21},  # outside the AOI box
+            {"site_id": "far", "lon": -53.61, "lat": -29.21},  # outside the AOI box, on land
         ]
         result, fetcher = self.run_era5(grid_mode="points", points=points, variables=["pcp"], write_swat=False)
         self.assertEqual(result["station_count"], 3)
-        self.assertEqual(fetcher.requests[0][0], 2, "two cells for three points")
+        self.assertEqual(data_requests(fetcher)[0][0], 2, "two cells for three points")
         locations = pd.read_csv(self.output / "station_locations.csv")
         self.assertEqual(locations["site_id"].tolist(), ["Santa Maria", "point_2", "far"])
         first = pd.read_csv(self.output / "era5_santa_maria_daily.csv")
@@ -160,18 +161,40 @@ class Era5Tests(unittest.TestCase):
         result, fetcher = self.run_era5(area=area, grid_mode="original", variables=["pcp"],
                                         station_ids=["era5_003", "era5_010"])
         self.assertEqual(result["station_count"], 2)
-        self.assertEqual(sum(count for count, *_ in fetcher.requests), 2, "only the two selected cells")
+        self.assertEqual(sum(count for count, *_ in data_requests(fetcher)), 2, "only the two selected cells")
         self.assertEqual(sorted(p.name for p in self.output.glob("era5_*_daily.csv")),
                          ["era5_003_daily.csv", "era5_010_daily.csv"])
 
-    def test_sea_cells_are_blank(self):
+    def test_area_over_the_sea_has_no_data(self):
         sea = shapely.box(-53.46, -29.74, -53.36, -29.66)
-        result, _ = self.run_era5(area=sea, variables=["pcp"])
-        self.assertIn("no ERA5-Land value", result["warnings"][0])
-        daily = pd.read_csv(self.output / "era5_centroid_daily.csv")
-        self.assertTrue(daily["pcp_mm"].isna().all())
-        rows = (self.output / "swatplus_weather" / "era5_centroid.pcp").read_text().splitlines()[3:]
-        self.assertTrue(all(row.split()[-1] == "-99.000" for row in rows))
+        with self.assertRaisesRegex(ValueError, "no ERA5-Land data"):
+            self.run_era5(area=sea, variables=["pcp"])
+        self.assertFalse(list(self.output.glob("era5_*")), "nothing downloaded")
+
+    def test_sea_stations_are_removed_from_every_output(self):
+        coast = shapely.box(-53.76, -29.76, -53.44, -29.64)  # cells at -53.7 and -53.6 (land), -53.5 (sea)
+        result, fetcher = self.run_era5(area=coast, grid_mode="original", variables=["pcp", "tmp"],
+                                        timesteps=["daily", "hourly"], write_swat=True)
+        self.assertEqual(result["station_count"], 2)
+        self.assertEqual(result["removed"], [], "left out before the download")
+        self.assertEqual(sum(count for count, *_ in data_requests(fetcher)), 2, "the sea cell is not asked")
+        self.assertIn("1 station(s) over the sea have no ERA5-Land data", result["warnings"][0])
+        self.assertFalse(any("station-hour" in warning for warning in result["warnings"]),
+                         "the land stations are complete")
+        self.assertEqual(sorted(p.name for p in self.output.glob("era5_*.csv")),
+                         ["era5_001_daily.csv", "era5_001_hourly.csv", "era5_002_daily.csv", "era5_002_hourly.csv"])
+        swat = self.output / "swatplus_weather"
+        self.assertFalse(list(swat.glob("era5_003.*")))
+        self.assertNotIn("era5_003", (swat / "pcp.cli").read_text())
+        self.assertEqual(pd.read_csv(self.output / "station_locations.csv")["station"].tolist(), ["era5_001", "era5_002"])
+        self.assertEqual(sorted(pd.read_csv(result["summary"])["station"].unique()), ["era5_001", "era5_002"])
+        from osgeo import ogr
+
+        datasource = ogr.Open(str(result["gpkg"]))
+        for name in ("stations", "station_areas"):
+            layer = datasource.GetLayerByName(name)
+            self.assertEqual(sorted(feature.GetField("station") for feature in layer), ["era5_001", "era5_002"])
+        datasource = None
 
     def test_request_plan_stays_under_the_limit(self):
         start = pd.Timestamp("2021-01-01", tz="UTC")

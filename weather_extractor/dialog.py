@@ -4,7 +4,7 @@ from pathlib import Path
 import time
 from zoneinfo import ZoneInfo
 
-from qgis.PyQt.QtCore import QTimer, pyqtSignal
+from qgis.PyQt.QtCore import Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -68,8 +68,8 @@ TAB_TITLES = ["1. Setup", "2. Gridded Data", "3. USGS Data", "4. HidroWeb Data",
 TAB_DESCRIPTIONS = [
     "Define the area of interest, output folder, timezone, and parallel processing first, then "
     "choose the data in the other tabs. The elevation raster is optional.",
-    "Gridded weather from NOAA AORC (USA, ~800 m) or ERA5-Land (global, ~9 km): daily and "
-    "hourly series, FAO-56 reference ET, and SWAT+ files.",
+    "Gridded weather from NOAA AORC (USA, ~800 m), ERA5-Land (global, ~9 km), or CHIRPS 3.0 "
+    "rainfall (global, ~5.5 km): daily and hourly series, FAO-56 reference ET, and SWAT+ files.",
     "Observed data: USGS water quantity and quality, EPA Water Quality Portal samples, and "
     "NOAA GHCN daily and hourly rain gauges.",
     "ANA HidroWeb (Brazil): daily discharge, water level, and rainfall of the national "
@@ -80,30 +80,46 @@ TAB_DESCRIPTIONS = [
 DEFAULT_TIMEZONE = "Etc/GMT+6"
 PARALLEL_KEY = "weather_extractor/parallel_workers"
 # Files of each Run, to ask before replacing them: the subfolder of tabs 3 to 5, and what the
-# gridded tab writes in the output folder itself (plus its aorc_* and era5_* files).
+# gridded tab writes in the output folder itself (plus its aorc_*, era5_* and chirps_* files).
 TAB_OUTPUT_FOLDERS = {"usgs": "usgs_water_data", "hidroweb": "hidroweb_data", "et": "evapotranspiration"}
 GRIDDED_OUTPUTS = ("station_locations.csv", "weather_statistics.csv", "swatplus_weather")
 DATASET_KEY = "weather_extractor/gridded_dataset"
 GRID_PREVIEW_HINT = "Press 'Check available data' to see the stations on the map."
-# Gridded datasets of tab 2: combo label, first year, name, cell size, and the smallest
-# custom grid (km).
+# Variables only ERA5-Land has; their boxes are hidden for the other datasets.
+ERA5_ONLY = ("evap", "runoff", "soil")
+ALL_VARIABLES = ("pcp", "tmp", "slr", "hmd", "wnd", "eto")
+# Gridded datasets of tab 2: combo label and tooltip, first year, name, cell size, the smallest
+# custom grid (km), its variables, and whether it has hourly values.
 GRIDDED_DATASETS = {
     "aorc": {
         "label": "AORC (USA, ~800 m, from 1979)", "first_year": 1979, "first_tip": "From 1979 (data starts on 1979-02-01)",
-        "name": "AORC", "cell": "~800 m", "min_block": 1.0,
+        "name": "AORC", "cell": "~800 m", "min_block": 1.0, "variables": ALL_VARIABLES, "hourly": True,
     },
     "era5land": {
         "label": "ERA5-Land (global, ~9 km, from 1950)", "first_year": 1950, "first_tip": "From 1950",
-        "name": "ERA5-Land", "cell": "~9 km", "min_block": 10.0,
+        "name": "ERA5-Land", "cell": "~9 km", "min_block": 10.0, "variables": ALL_VARIABLES + ERA5_ONLY,
+        "hourly": True,
+    },
+    "chirps_rnl": {
+        "label": "CHIRPS 3.0 RNL (~5.5 km, from 1981)", "tip": "Daily rain, with reanalyses from ERA5. Ideal for long-term historical research",
+        "first_year": 1981, "first_tip": "From 1981", "name": "CHIRPS 3.0 RNL", "cell": "~5.5 km",
+        "min_block": 6.0, "variables": ("pcp",), "hourly": False,
+    },
+    "chirps_sat": {
+        "label": "CHIRPS 3.0 SAT (~5.5 km, from 1981)", "tip": "Daily rain, with satellite downscaling; It captures short, intense convective storms better than reanalysis",
+        "first_year": 1981, "first_tip": "From 1981", "name": "CHIRPS 3.0 SAT", "cell": "~5.5 km",
+        "min_block": 6.0, "variables": ("pcp",), "hourly": False,
     },
 }
-# Variables only ERA5-Land has; their boxes are hidden for AORC.
-ERA5_ONLY = ("evap", "runoff", "soil")
+# Read through Google Earth Engine, with the setup of tab 5.
+EARTH_ENGINE_DATASETS = ("era5land", "chirps_rnl", "chirps_sat")
 # Without any progress for this long, the progress line says the server is not answering.
 STALL_SECONDS = 300
 SERVER_NAMES = {
     "aorc": "The AORC archive (AWS)",
     "era5land": "Google Earth Engine",
+    "chirps_rnl": "Google Earth Engine",
+    "chirps_sat": "Google Earth Engine",
     "usgs": "The USGS, EPA, or NOAA service",
     "hidroweb": "The HidroWeb portal (ANA)",
     "et": "Google Earth Engine",
@@ -311,9 +327,11 @@ class WeatherExtractorDialog(QDialog):
         self.dataset = QComboBox()
         for key, dataset in GRIDDED_DATASETS.items():
             self.dataset.addItem(dataset["label"], key)
+            if "tip" in dataset:
+                self.dataset.setItemData(self.dataset.count() - 1, dataset["tip"], Qt.ItemDataRole.ToolTipRole)
         saved = self.dataset.findData(QgsSettings().value(DATASET_KEY, "aorc"))
         self.dataset.setCurrentIndex(max(0, saved))
-        self.dataset.setToolTip("ERA5-Land comes from Google Earth Engine (setup as in tab 5)")
+        self.dataset.setToolTip("ERA5-Land and CHIRPS come from Google Earth Engine")
 
         latest_complete_year = max(1979, date.today().year - 1)
         self.start_year = QSpinBox()
@@ -442,7 +460,7 @@ class WeatherExtractorDialog(QDialog):
         self.swat_pcp_step.addItem("Hourly", "hourly")
         self.swat_pcp_step.setToolTip("Time step of the .pcp files (hourly: tstep 24); the others stay daily")
         self.write_csv.toggled.connect(self.timestep_widget.setEnabled)
-        self.write_swat.toggled.connect(self.swat_pcp_step.setEnabled)
+        self.write_swat.toggled.connect(self._update_swat_step)
         self.swat_pcp_step.setEnabled(False)
 
         output_form.addRow(
@@ -651,8 +669,8 @@ class WeatherExtractorDialog(QDialog):
         if not settings["variables"]:
             self._invalid(TAB_GRIDDED, "No climate variables", "Select at least one variable.")
             return
-        if settings["dataset"] == "era5land" and not self.et_tab.confirm_setup(
-            "ERA5-Land data", action="Check available data"
+        if settings["dataset"] in EARTH_ENGINE_DATASETS and not self.et_tab.confirm_setup(
+            f"{GRIDDED_DATASETS[settings['dataset']]['name']} data", action="Check available data"
         ):
             return
         self.gridPreviewRequested.emit(settings)
@@ -710,7 +728,7 @@ class WeatherExtractorDialog(QDialog):
             existing = target.is_dir() and any(target.iterdir())
         else:
             existing = any((folder / name).exists() for name in GRIDDED_OUTPUTS) or any(
-                next(folder.glob(pattern), None) is not None for pattern in ("aorc_*", "era5_*")
+                next(folder.glob(pattern), None) is not None for pattern in ("aorc_*", "era5_*", "chirps_*")
             )
         if not existing:
             return True
@@ -1040,8 +1058,21 @@ class WeatherExtractorDialog(QDialog):
         self.start_year.setToolTip(dataset["first_tip"])
         self.block_km.setMinimum(dataset["min_block"])
         self._update_grid_choices()
-        for variable in ERA5_ONLY:
-            self.variable_checks[variable].setVisible(key == "era5land")
+        for variable, check in self.variable_checks.items():
+            check.setVisible(variable in dataset["variables"])
+        # CHIRPS is daily only: no hourly CSV, and daily SWAT+ precipitation.
+        self.hourly_step.setVisible(dataset["hourly"])
+        if not dataset["hourly"]:
+            self.daily_step.setChecked(True)
+        self.daily_step.setEnabled(dataset["hourly"])
+        self._update_swat_step()
+
+    def _update_swat_step(self, *_):
+        """'SWAT+ precipitation' can be hourly only for the datasets with hourly values."""
+        hourly = GRIDDED_DATASETS[self.dataset.currentData()]["hourly"]
+        if not hourly:
+            self.swat_pcp_step.setCurrentIndex(self.swat_pcp_step.findData("daily"))
+        self.swat_pcp_step.setEnabled(self.write_swat.isChecked() and hourly)
 
     # -- Stations of the preview layer (tab 2) ------------------------------------
 
@@ -1122,7 +1153,7 @@ class WeatherExtractorDialog(QDialog):
             "end_year": self.end_year.value(),
             "timesteps": [
                 step for step, check in (("daily", self.daily_step), ("hourly", self.hourly_step))
-                if check.isChecked()
+                if check.isChecked() and (step == "daily" or GRIDDED_DATASETS[dataset]["hourly"])
             ],
             "swat_pcp_step": self.swat_pcp_step.currentData(),
             "timezone": self.timezone.currentData(),
@@ -1137,7 +1168,7 @@ class WeatherExtractorDialog(QDialog):
             "target_crs": crs_definition(self.target_crs.crs()),
             "variables": [
                 key for key, check in self.variable_checks.items()
-                if check.isChecked() and (dataset == "era5land" or key not in ERA5_ONLY)
+                if check.isChecked() and key in GRIDDED_DATASETS[dataset]["variables"]
             ],
             "write_csv": self.write_csv.isChecked(),
             "write_swat": self.write_swat.isChecked(),
@@ -1242,7 +1273,7 @@ class WeatherExtractorDialog(QDialog):
         return self.et_tab.confirm_setup()
 
     def validate_aorc(self):
-        """Checks for tab 2 (gridded weather); ERA5-Land also needs the Earth Engine setup."""
+        """Checks for tab 2 (gridded weather); ERA5-Land and CHIRPS also need the Earth Engine setup."""
         settings = self.get_settings()
         if settings["start_year"] > settings["end_year"]:
             return self._invalid(TAB_GRIDDED, "Invalid year range", "The first year must be on or before the last year.")
@@ -1267,6 +1298,6 @@ class WeatherExtractorDialog(QDialog):
                     TAB_GRIDDED, "No stations selected",
                     "Select points on the map using \"Select Features\" tool, or clear 'Only stations selected on the map'.",
                 )
-        if settings["dataset"] == "era5land":
-            return self.et_tab.confirm_setup("ERA5-Land data")
+        if settings["dataset"] in EARTH_ENGINE_DATASETS:
+            return self.et_tab.confirm_setup(f"{GRIDDED_DATASETS[settings['dataset']]['name']} data")
         return True

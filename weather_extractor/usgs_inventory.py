@@ -419,7 +419,10 @@ def _ghcnh_entries(client, area, start, end):
     """
     results = client.ncei_search(_ncei_params(GHCNH_DATASET, area, start, end))
     found = {}
-    reported = lambda data: float(data.get("coverage") or 0) > 0
+
+    def reported(data):
+        return float(data.get("coverage") or 0) > 0
+
     for station, coordinates, begin, finish in _ghcn_results(results, area, "precipitation", reported):
         if not _overlaps(begin, finish, start, end):
             continue

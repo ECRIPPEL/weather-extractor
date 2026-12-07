@@ -3,8 +3,7 @@
 The plugin ZIP holds no compiled files (a rule of the QGIS plugin repository). QGIS
 supplies numpy, pandas, shapely, requests, tzdata, and GDAL. Reading the AORC archive
 also needs the packages pinned in requirements.txt (xarray, zarr, numcodecs,
-fsspec, aiohttp, and their helpers), which this module installs on first use. A
-``vendor/`` folder next to this file (full ZIP, tests) is used instead when present.
+fsspec, aiohttp, and their helpers), which this module installs on first use.
 """
 
 from importlib.util import find_spec
@@ -17,7 +16,6 @@ import time
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 REQUIREMENTS = PACKAGE_DIR / "requirements.txt"
-VENDOR_DIR = PACKAGE_DIR / "vendor"
 # NOAA AORC reader modules; if any is missing, the pinned dependency set is installed.
 AORC_MODULES = ["xarray", "zarr", "numcodecs", "fsspec", "aiohttp", "asciitree"]
 # Published on PyPI only as source; pure Python.
@@ -38,10 +36,10 @@ def library_dir():
 
 
 def add_to_path():
-    """Make vendor/ or the installed libraries importable, after the QGIS packages."""
-    for folder in (VENDOR_DIR, library_dir()):
-        if folder.is_dir() and str(folder) not in sys.path:
-            sys.path.append(str(folder))
+    """Make the installed libraries importable, after the QGIS packages."""
+    folder = library_dir()
+    if folder.is_dir() and str(folder) not in sys.path:
+        sys.path.append(str(folder))
     importlib.invalidate_caches()
 
 

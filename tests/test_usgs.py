@@ -7,10 +7,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-_VENDOR = Path(__file__).resolve().parents[1] / "weather_extractor" / "vendor"
-if _VENDOR.is_dir() and str(_VENDOR) not in sys.path:
-    sys.path.append(str(_VENDOR))
-
 import pandas as pd
 import shapely
 
@@ -472,7 +468,7 @@ class ExportTests(unittest.TestCase):
                          [("daily-summaries", "USC00010583", "2020-01-01", "2020-12-31")])
         readme = (base / "README.txt").read_text(encoding="utf-8")
         self.assertIn("4. NOAA GHCN-Daily (NCEI)", readme)
-        line = next(l for l in readme.splitlines() if l.startswith("   Precipitation (NOAA GHCN)"))
+        line = next(row for row in readme.splitlines() if row.startswith("   Precipitation (NOAA GHCN)"))
         cells = re.split(r"\s{2,}", line.strip())
         self.assertEqual(cells[2:4], ["1", "3"], "1 gauge, 3 days with values")
         self.assertIn("COOP (NWS Cooperative Observer Program)", line)
@@ -515,7 +511,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(estimate_requests(self.inventory, settings), len(calls))
         readme = (base / "README.txt").read_text(encoding="utf-8")
         self.assertIn("5. NOAA GHCNh, hourly (NCEI)", readme)
-        line = next(l for l in readme.splitlines() if l.startswith("   Precipitation (NOAA GHCN)") and "First-order" in l)
+        line = next(row for row in readme.splitlines() if row.startswith("   Precipitation (NOAA GHCN)") and "First-order" in row)
         self.assertEqual(re.split(r"\s{2,}", line.strip())[1:4], ["hourly", "1", "2"], "1 airport, 2 hours with totals")
         self.assertIn("Timezone of the hourly GHCNh files: Etc/GMT+6", readme)
         self.assertEqual(result["station_count"], 2)

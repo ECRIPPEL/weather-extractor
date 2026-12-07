@@ -2,15 +2,10 @@
 
 import os
 from pathlib import Path
-import sys
 import tempfile
 import time
 import unittest
 from unittest.mock import patch
-
-_VENDOR = Path(__file__).resolve().parents[1] / "weather_extractor" / "vendor"
-if _VENDOR.is_dir() and str(_VENDOR) not in sys.path:
-    sys.path.append(str(_VENDOR))
 
 import numpy as np
 import pandas as pd
@@ -271,7 +266,9 @@ class EarthEngineTests(unittest.TestCase):
                 self.data.initialized = True
                 self.data._cloud_api_user_project = project
 
-        report = lambda *a: None
+        def report(*_):
+            return None
+
         ee = FakeEE()
         et.connect(ee, "p1", report)
         et.connect(ee, "p1", report)

@@ -1,5 +1,5 @@
 # ── Built files (python scripts/build_zip.py) ───────────────────────────────
-weather_extractor/vendor/
+tests/libraries/
 dist/
 *.zip
 
