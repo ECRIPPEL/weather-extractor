@@ -156,11 +156,9 @@ def _format_duration(seconds):
 
 def plugin_version():
     """The version in metadata.txt, for the window title."""
-    from configparser import ConfigParser
+    from .about import version
 
-    metadata = ConfigParser(interpolation=None)
-    metadata.read(Path(__file__).with_name("metadata.txt"), encoding="utf-8")
-    return metadata.get("general", "version", fallback="")
+    return version()
 
 
 def crs_definition(crs):

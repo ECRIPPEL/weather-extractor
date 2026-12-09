@@ -1,20 +1,20 @@
 # Weather Extractor
 
-**Version 2.5.3**
+**Version 2.6.0**
 
-Weather Extractor is a QGIS plugin for accessing hydroclimatic data from multiple sources in a single interface. It brings together gridded weather data from NOAA’s AORC and ERA5-Land, observations from USGS, EPA, NOAA and Brazil’s ANA, and satellite-based evapotranspiration estimates from OpenET and MODIS.
+Weather Extractor is a QGIS plugin for accessing hydroclimatic data from multiple sources in a single interface. It brings together gridded weather data from NOAA’s AORC, ERA5-Land and CHIRPS 3.0, observations from USGS, EPA, NOAA and Brazil’s ANA, and satellite-based evapotranspiration estimates from OpenET and MODIS.
 
 Define your area of interest and period, explore available data, and download the selected datasets directly within QGIS. For station-based observations, check data availability and preview monitoring locations on the map before downloading. Outputs include CSV time series, GeoPackage station layers and optional SWAT+ weather files.
 
-![Overview](docs/images/overview.png)
+![Overview](docs/images/overview.jpg)
 
-*Figure 1. Data sources within the same area of interest: AORC grid cells (~800 m, grey), ERA5-Land grid cells (~9 km, blue squares with yellow centres), and USGS monitoring stations (triangles for water quantity; green circles for water quality).*
+*Figure 1. Data sources within the same area of interest, in the Sacramento-San Joaquin River Delta, California: AORC grid cells (~800 m, cyan), ERA5-Land grid cells (~9 km, yellow), and USGS, EPA and NOAA monitoring stations (blue triangles for gauge stations; green circles for water quality stations).*
 
 ## Installation
 
 In QGIS, open **Plugins > Manage and Install Plugins**, search for **Weather Extractor**, and click **Install Plugin**.
 
-Alternatively, download `Weather_Extractor-2.5.3.zip` from [Releases](https://github.com/ECRIPPEL/weather-extractor/releases) and install it through **Plugins > Manage and Install Plugins > Install from ZIP**.
+Alternatively, download `Weather_Extractor-2.6.0.zip` from [Releases](https://github.com/ECRIPPEL/weather-extractor/releases) and install it through **Plugins > Manage and Install Plugins > Install from ZIP**.
 
 ### NOAA AORC dependencies
 
@@ -22,7 +22,7 @@ On first use of NOAA AORC, the plugin installs the required Python packages into
 
 ### Google Earth Engine
 
-ERA5-Land and the Remote Sensing tab require:
+ERA5-Land, CHIRPS and the Remote Sensing tab require:
 
 - The [Google Earth Engine plugin](https://plugins.qgis.org/plugins/ee_plugin/) for QGIS.
 - A Google Cloud project [registered for Earth Engine](https://code.earthengine.google.com/register).
@@ -47,16 +47,17 @@ Choose the output folder, the coordinate reference system (CRS) for output layer
 
 ### 2. Gridded Data
 
-Choose between two datasets:
+Choose between three datasets:
 
 | Dataset | Coverage | Spatial resolution | Record begins | Access |
 | --- | --- | --- | --- | --- |
 | NOAA AORC | Contiguous United States | ~800 m | 1979 | Direct download |
 | ERA5-Land | Global land areas | ~9 km | 1950 | Google Earth Engine |
+| CHIRPS 3.0 (RNL, SAT) | Land areas, 60°S–60°N | ~5.5 km | 1981 | Google Earth Engine |
 
-Both provide precipitation, temperature, solar radiation, humidity and wind from hourly data. The plugin exports daily and/or hourly time series and calculates FAO-56 reference evapotranspiration. ERA5-Land also provides evaporation, runoff and soil moisture.
+AORC and ERA5-Land provide precipitation, temperature, solar radiation, humidity and wind from hourly data. The plugin exports daily and/or hourly time series and calculates FAO-56 reference evapotranspiration. ERA5-Land also provides evaporation, runoff and soil moisture. CHIRPS 3.0 provides daily precipitation only, in two versions: RNL, based on the ERA5 reanalysis and suited to long-term historical research, and SAT, based on satellite downscaling, which better captures short, intense convective storms.
 
-Click **Check available data** to display the exact station locations for the selected grid layout, along with the selected date range, variables and source coverage limits. The check reads grid metadata only and does not download weather data. AORC coverage is limited to the contiguous United States and contributing areas; ERA5-Land is land-only, so some grid cells may have no values. To download only some stations, select them on the map and enable **Only stations selected on the map**.
+Click **Check available data** to display the exact station locations for the selected grid layout, along with the selected date range, variables and source coverage limits. The check reads the grid and a single time step to find the cells with data; it does not download weather series. AORC coverage is limited to the contiguous United States and contributing areas; ERA5-Land and CHIRPS cover land only. Stations without data, over the sea or outside the coverage, are left out of the check and of the download. To download only some stations, select them on the map and enable **Only stations selected on the map**.
 
 Choose how to distribute extraction points (**Grid size**):
 
@@ -131,21 +132,22 @@ Observed daily series include every day in the requested period, using `-99` for
 
 ## Compatibility
 
-- **QGIS 3.40 or later**, tested on Windows.
+- **QGIS 3.40 or later, including QGIS 4**, tested on Windows with QGIS 3.40 and 4.4.
 - Internet access is required to retrieve data.
-- ERA5-Land and remote sensing downloads require Google Earth Engine.
+- ERA5-Land, CHIRPS and remote sensing downloads require Google Earth Engine.
 - Geographic coverage varies by dataset; see the workflow sections above.
 
 ## Citation
 
 If you use Weather Extractor, please cite:
 
-> Weather Extractor contributors (2026). *Weather Extractor* (version 2.5.3) [QGIS plugin]. https://github.com/ECRIPPEL/weather-extractor
+> Rippel, E., Kavoo, T. (2026). *Weather Extractor: a QGIS plugin for hydroclimatic data retrieval*. Zenodo doi XXXXXXX
 
 Please also cite the datasets and methods used in your work:
 
 - **NOAA AORC:** Fall, G., et al. (2023). The Office of Water Prediction's Analysis of Record for Calibration, version 1.1. *JAWRA, 59*(6), 1246–1272. https://doi.org/10.1111/1752-1688.13143
 - **ERA5-Land:** Muñoz Sabater, J. (2019). ERA5-Land hourly data from 1950 to present. Copernicus Climate Change Service (C3S) Climate Data Store. https://doi.org/10.24381/cds.e2161bac; and Muñoz-Sabater, J., et al. (2021). *Earth System Science Data, 13*, 4349–4383. https://doi.org/10.5194/essd-13-4349-2021
+- **CHIRPS 3.0:** Climate Hazards Center Infrared Precipitation with Stations version 3. CHIRPS3 Data Repository (2025). https://doi.org/10.15780/G2JQ0P
 - **Reference evapotranspiration:** Allen, R.G., Pereira, L.S., Raes, D. & Smith, M. (1998). *Crop evapotranspiration.* FAO Irrigation and Drainage Paper 56. FAO, Rome.
 - **USGS:** U.S. Geological Survey. Water Data for the Nation. https://waterdata.usgs.gov/
 - **Water Quality Portal:** National Water Quality Monitoring Council. https://doi.org/10.5066/P9QRKUVJ
@@ -156,7 +158,7 @@ Please also cite the datasets and methods used in your work:
 
 ERA5-Land outputs must include the following attribution: “Generated using Copernicus Climate Change Service information [year]”.
 
-Outputs are derived data. Weather Extractor is not affiliated with or endorsed by NOAA, ECMWF, USGS, EPA, ANA, OpenET, NASA or Google.
+Outputs are derived data. Weather Extractor is not affiliated with or endorsed by NOAA, ECMWF, UCSB Climate Hazards Center, USGS, EPA, ANA, OpenET, NASA or Google.
 
 ## Development
 

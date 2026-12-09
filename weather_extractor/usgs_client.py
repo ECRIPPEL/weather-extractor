@@ -5,6 +5,7 @@ import threading
 import time
 
 import pandas as pd
+from .about import version
 
 
 WATERDATA_URL = "https://api.waterdata.usgs.gov/ogcapi/v1/collections"
@@ -14,7 +15,7 @@ NCEI_SEARCH_URL = "https://www.ncei.noaa.gov/access/services/search/v1/data"
 NCEI_DATA_URL = "https://www.ncei.noaa.gov/access/services/data/v1"
 NCEI_PAGE = 1000
 SIGNUP_URL = "https://api.waterdata.usgs.gov/signup/"
-USER_AGENT = "WeatherExtractor-QGIS/2.5.3"
+USER_AGENT = f"WeatherExtractor-QGIS/{version()}"
 TIMEOUT = (30, 300)  # (connect, read) seconds
 MAX_ATTEMPTS = 5
 MAX_WAIT_SECONDS = 60

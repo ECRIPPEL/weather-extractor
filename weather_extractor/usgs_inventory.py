@@ -7,6 +7,7 @@ import math
 import pandas as pd
 import shapely
 
+from .about import COORDINATE_DECIMALS
 from .usgs_catalog import (
     CHANNEL,
     CONTINUOUS,
@@ -202,7 +203,7 @@ def _series_entries(client, bbox, area, start, end):
         coordinates = (feature.get("geometry") or {}).get("coordinates")
         if row is None or not coordinates:
             continue
-        lon, lat = float(coordinates[0]), float(coordinates[1])
+        lon, lat = round(float(coordinates[0]), COORDINATE_DECIMALS), round(float(coordinates[1]), COORDINATE_DECIMALS)
         if not shapely.intersects_xy(area, lon, lat):
             continue
         begin, finish = _date(properties.get("begin")), _date(properties.get("end"))
@@ -254,7 +255,7 @@ def _field_entries(client, bbox, area, start, end):
             coordinates = (feature.get("geometry") or {}).get("coordinates")
             if not coordinates:
                 continue
-            lon, lat = float(coordinates[0]), float(coordinates[1])
+            lon, lat = round(float(coordinates[0]), COORDINATE_DECIMALS), round(float(coordinates[1]), COORDINATE_DECIMALS)
             begin, finish = _date(properties.get("begin")), _date(properties.get("end"))
             if not shapely.intersects_xy(area, lon, lat) or not _overlaps(begin, finish, start, end):
                 continue
@@ -290,7 +291,7 @@ def _channel_entries(client, bbox, area, start, end):
         coordinates = (feature.get("geometry") or {}).get("coordinates")
         if not coordinates:
             continue
-        lon, lat = float(coordinates[0]), float(coordinates[1])
+        lon, lat = round(float(coordinates[0]), COORDINATE_DECIMALS), round(float(coordinates[1]), COORDINATE_DECIMALS)
         if not shapely.intersects_xy(area, lon, lat):
             continue
         day = _date(properties.get("time"))
@@ -335,7 +336,8 @@ def _wqp_sites(client, row, bbox, area, start, end):
     sites = []
     for record in frame.to_dict("records"):
         try:
-            lon, lat = float(record["LongitudeMeasure"]), float(record["LatitudeMeasure"])
+            lon = round(float(record["LongitudeMeasure"]), COORDINATE_DECIMALS)
+            lat = round(float(record["LatitudeMeasure"]), COORDINATE_DECIMALS)
         except (KeyError, ValueError):
             continue
         if not shapely.intersects_xy(area, lon, lat):
@@ -393,8 +395,8 @@ def _ghcn_entry(station, coordinates, column, data_type, begin, finish):
         "begin": begin,
         "end": finish,
         "source": NOAA,
-        "lon": float(coordinates[0]),
-        "lat": float(coordinates[1]),
+        "lon": round(float(coordinates[0]), COORDINATE_DECIMALS),
+        "lat": round(float(coordinates[1]), COORDINATE_DECIMALS),
         "name": station.get("name", ""),
         "network": network,
         "network_name": network_name,

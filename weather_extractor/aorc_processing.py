@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
+from .about import COORDINATE_DECIMALS, citation_line, retrieved_with
 from .usgs_catalog import site_stem
 
 
@@ -81,6 +82,14 @@ DAILY_COLUMNS = {
     "soil": SOIL_COLUMNS,
 }
 STEP_COLUMNS = {"daily": DAILY_COLUMNS, "hourly": HOURLY_COLUMNS}
+# Decimals written to the CSV tables: about the precision of the data, not of the arithmetic.
+COLUMN_DECIMALS = {
+    "pcp_mm": 2, "temp_c": 2, "tmax_c": 2, "tmin_c": 2, "slr_mj_m2": 3, "slr_mj_m2_day": 3,
+    "rh_fraction": 3, "wind_ms": 2, "eto_mm": 3, "evap_mm": 3, "runoff_mm": 3,
+    **{column: 3 for column in SOIL_COLUMNS},
+}
+PROJECTED_DECIMALS = 2  # metres or feet of a projected target CRS
+ELEVATION_DECIMALS = 1
 TIMESTEPS = ["daily", "hourly"]
 # SWAT+ file extension per variable (the SWAT+ name of reference ET is "pet").
 SWAT_EXTENSIONS = {"pcp": "pcp", "tmp": "tmp", "slr": "slr", "hmd": "hmd", "wnd": "wnd", "eto": "pet"}
@@ -968,17 +977,18 @@ class _Statistics:
                     std = math.sqrt(max(variance, 0.0))
                 else:
                     std = np.nan
+                decimals = COLUMN_DECIMALS.get(column, 3)
                 rows.append(
                     {
                         "station": station["station"],
                         "time_step": self.time_step,
                         "variable": column,
-                        "mean": mean,
-                        "std": std,
-                        "min": self.minimum[index, station_index] if count else np.nan,
-                        "max": self.maximum[index, station_index] if count else np.nan,
+                        "mean": round(mean, decimals),
+                        "std": round(std, decimals),
+                        "min": round(self.minimum[index, station_index], decimals) if count else np.nan,
+                        "max": round(self.maximum[index, station_index], decimals) if count else np.nan,
                         "missing": int(missing),
-                        "missing_pct": float(missing * 100.0 / total) if total else np.nan,
+                        "missing_pct": round(float(missing * 100.0 / total), 2) if total else np.nan,
                     }
                 )
         return pd.DataFrame(rows)
@@ -1049,7 +1059,7 @@ class OutputWriter:
                         file_obj.write("nbyr     tstep       lat       lon      elev\n")
                         file_obj.write(
                             f"{self.year_count:4d}{step:10d}{station['lat']:10.5f}"
-                            f"{station['lon']:11.5f}{station['elev_m']:10.2f}\n"
+                            f"{station['lon']:11.5f}{station['elev_m']:10.1f}\n"
                         )
             self._write_cli()
 
@@ -1128,9 +1138,9 @@ class OutputWriter:
                 table, time_columns = tables[step]
                 frame = pd.DataFrame(time_columns)
                 for column in self.csv_columns[step]:
-                    frame[column] = np.round(table[column][:, index], 5)
-                for column in self.station_columns:
-                    frame[column] = station[column]
+                    frame[column] = np.round(table[column][:, index], COLUMN_DECIMALS.get(column, 3))
+                for column, value in station_values(station, self.station_columns).items():
+                    frame[column] = value
                 frame.to_csv(self._csv_path(station, step), mode="a", header=False, index=False)
             if self.write_swat:
                 self._write_swat_year(station, index, dates, daily, local, hourly)
@@ -1204,6 +1214,13 @@ def _spatial_reference(definition):
     return reference
 
 
+def station_values(station, columns):
+    """The station columns of the CSV tables, with coordinates and elevation rounded for output."""
+    decimals = {"lat": COORDINATE_DECIMALS, "lon": COORDINATE_DECIMALS, "elev_m": ELEVATION_DECIMALS}
+    return {column: round(station[column], decimals[column]) if column in decimals else station[column]
+            for column in columns}
+
+
 def run_label(output_dir):
     """Short name of a run, taken from its output folder."""
     label = re.sub(r"[^\w-]+", "_", Path(output_dir).resolve().name).strip("_")
@@ -1226,16 +1243,17 @@ def write_station_locations(stations, output_dir, target_crs=None, prefix="aorc"
         point = ogr.CreateGeometryFromWkt(f"POINT ({station['lon']} {station['lat']})")
         point.Transform(transform)
         points.append(point)
+    target_decimals = COORDINATE_DECIMALS if target.IsGeographic() else PROJECTED_DECIMALS
 
     has_points = any("site_id" in station for station in stations)
     locations = pd.DataFrame(
         {
             "station": [station["station"] for station in stations],
-            "lat": [station["lat"] for station in stations],
-            "lon": [station["lon"] for station in stations],
-            "x_target_crs": [point.GetX() for point in points],
-            "y_target_crs": [point.GetY() for point in points],
-            "elev_m": [station["elev_m"] for station in stations],
+            "lat": [round(station["lat"], COORDINATE_DECIMALS) for station in stations],
+            "lon": [round(station["lon"], COORDINATE_DECIMALS) for station in stations],
+            "x_target_crs": [round(point.GetX(), target_decimals) for point in points],
+            "y_target_crs": [round(point.GetY(), target_decimals) for point in points],
+            "elev_m": [round(station["elev_m"], ELEVATION_DECIMALS) for station in stations],
             f"{prefix}_cells": [station["cells"] for station in stations],
         }
     )
@@ -1277,9 +1295,9 @@ def write_station_locations(stations, output_dir, target_crs=None, prefix="aorc"
         for layer, geometry in ((station_layer, point), (area_layer, area)):
             feature = ogr.Feature(layer.GetLayerDefn())
             feature.SetField("station", station["station"])
-            feature.SetField("latitude", station["lat"])
-            feature.SetField("longitude", station["lon"])
-            feature.SetField("elev_m", station["elev_m"])
+            feature.SetField("latitude", round(station["lat"], COORDINATE_DECIMALS))
+            feature.SetField("longitude", round(station["lon"], COORDINATE_DECIMALS))
+            feature.SetField("elev_m", round(station["elev_m"], ELEVATION_DECIMALS))
             feature.SetField(f"{prefix}_cells", int(station["cells"]))
             if has_points:
                 feature.SetField("site_id", station.get("site_id", ""))
@@ -1493,7 +1511,7 @@ def extract_aorc(
     manifest = output_dir / "README.txt"
     selected = ", ".join(VARIABLE_LABELS[variable] for variable in variables)
     lines = [
-        "NOAA/NWS Analysis of Record for Calibration (AORC) version 1.1",
+        f"NOAA/NWS Analysis of Record for Calibration (AORC) version 1.1, {retrieved_with()}",
         f"Archive: {AORC_URL} (s3://{AORC_BUCKET}, https://registry.opendata.aws/noaa-nws-aorc/)",
         f"Data accessed: {date.today().isoformat()}",
         f"Requested local dates: {start_year}-01-01 through {end_year}-12-31",
@@ -1541,6 +1559,7 @@ def extract_aorc(
         "Cite as: NOAA. NOAA Analysis of Record for Calibration (AORC) Dataset. "
         f"Accessed {date.today().isoformat()} from https://registry.opendata.aws/noaa-nws-aorc/.",
         "These are derived values, not original unaltered NOAA data.",
+        citation_line(),
     ]
     manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
     warnings_file = write_warnings(output_dir, warnings)

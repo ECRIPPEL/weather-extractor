@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 import shapely
 
+from .about import citation_line, retrieved_with
 from .aorc_processing import write_warnings
 
 
@@ -535,7 +536,7 @@ def extract_et(settings, aoi_geometry, progress=None, is_canceled=None, ee_modul
 
 def _write_readme(path, settings, products, area_text, warnings):
     lines = [
-        "Monthly area-mean evapotranspiration retrieved with Weather Extractor",
+        f"Monthly area-mean evapotranspiration {retrieved_with()}",
         f"Data accessed: {date.today().isoformat()} through Google Earth Engine",
         f"Period: {settings['start_year']}-01 through {settings['end_year']}-12",
         f"Area of interest: {area_text}",
@@ -580,6 +581,7 @@ def _write_readme(path, settings, products, area_text, warnings):
             "  Gap-Filled 8-Day L4 Global 500m SIN Grid V061. NASA LP DAAC.",
             "  https://doi.org/10.5067/MODIS/MOD16A2GF.061",
         ]
+    lines.append(f"- {citation_line()}")
     if warnings:
         lines += ["", f"Warnings: {len(warnings)}, listed in warnings.txt."]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -9,6 +9,7 @@ import threading
 import numpy as np
 import pandas as pd
 
+from .about import citation_line, retrieved_with
 from .aorc_processing import TIMEZONE, _spatial_reference, run_label, write_warnings
 from .usgs_catalog import (
     CHANNEL,
@@ -1196,7 +1197,7 @@ def _write_readme(path, inventory, selection, sources, layers, warnings,
     today = date.today().isoformat()
     chosen = sorted(f"{ROWS_BY_KEY[row].label}: {column}" for row, column in selection)
     lines = [
-        "Observed data (USGS, Water Quality Portal, NOAA GHCN) retrieved with Weather Extractor",
+        f"Observed data (USGS, Water Quality Portal, NOAA GHCN) {retrieved_with()}",
         f"Data accessed: {today}",
         f"Period: {inventory.start} through {inventory.end}",
         f"Search margin around the area of interest: {inventory.margin_km:g} km",
@@ -1305,5 +1306,6 @@ def _write_readme(path, inventory, selection, sources, layers, warnings,
         f"https://doi.org/10.7289/V5D21VHZ, accessed {today}; Menne, M.J., et al. (2023), Global "
         "Historical Climatology Network-Hourly (GHCNh), NOAA National Centers for Environmental "
         f"Information, https://doi.org/10.25921/jp3d-3v19, accessed {today}.",
+        citation_line(),
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

@@ -8,6 +8,7 @@ import threading
 
 import pandas as pd
 
+from .about import citation_line, retrieved_with
 from .aorc_processing import run_label, write_warnings
 from .hidroweb_catalog import LAYER_NAMES, MISSING_VALUE, RAIN, ROWS, ROWS_BY_KEY, STREAMFLOW
 from .hidroweb_client import API_URL, LEGACY_URL, HidrowebClient, api_chunks, legacy_chunks, run_with_retries
@@ -217,7 +218,7 @@ def _write_readme(path, inventory, selection, client, index_rows, counts, period
     )
     chosen = [row.label for row in ROWS if (row.key, "daily") in selection]
     lines = [
-        "HidroWeb data (ANA, Brazilian national hydrometeorological network) retrieved with Weather Extractor",
+        f"HidroWeb data (ANA, Brazilian national hydrometeorological network) {retrieved_with()}",
         f"Data accessed: {today}",
         f"Service: {service}",
         f"Period: {inventory.start} through {inventory.end}",
@@ -285,5 +286,6 @@ def _write_readme(path, inventory, selection, client, index_rows, counts, period
         "",
         "Cite as: Agência Nacional de Águas e Saneamento Básico (ANA). HidroWeb, Sistema de Informações "
         f"Hidrológicas. https://www.snirh.gov.br/hidroweb/, accessed {today}.",
+        citation_line(),
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

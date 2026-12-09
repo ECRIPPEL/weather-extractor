@@ -7,6 +7,7 @@ import threading
 import pandas as pd
 import shapely
 
+from .about import COORDINATE_DECIMALS
 from .hidroweb_catalog import DAILY, LAYERS, ROWS, SITE_TYPES, STATION_TYPES
 from .hidroweb_client import HidrowebClient, run_with_retries
 from .usgs_inventory import _overlaps, search_area
@@ -204,8 +205,8 @@ def _site(record, layer):
         "drainage_km2": _number(record.get("AreaDrenagem")),
         "altitude_m": _number(record.get("Altitude")),
         "operating": "yes" if record.get("Operando") == "1" else "no",
-        "lon": float(record["Longitude"]),
-        "lat": float(record["Latitude"]),
+        "lon": round(float(record["Longitude"]), COORDINATE_DECIMALS),
+        "lat": round(float(record["Latitude"]), COORDINATE_DECIMALS),
     }
 
 

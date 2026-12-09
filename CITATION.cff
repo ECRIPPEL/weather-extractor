@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use Weather Extractor, please cite it as below."
 type: software
-title: "Weather Extractor"
+title: "Weather Extractor: a QGIS plugin for hydroclimatic data retrieval"
 abstract: >-
   Weather Extractor is a QGIS plugin for accessing hydroclimatic data from
   multiple sources in a single interface. It brings together gridded weather

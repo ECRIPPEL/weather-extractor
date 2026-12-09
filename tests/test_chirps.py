@@ -7,7 +7,8 @@ import unittest
 import pandas as pd
 import shapely
 
-from weather_extractor import chirps_processing as chirps
+from weather_extractor import about, chirps_processing as chirps
+from weather_extractor.aorc_processing import station_values
 from weather_extractor.grid_preview import build_preview
 
 
@@ -96,6 +97,14 @@ class ChirpsTests(unittest.TestCase):
         self.assertIn("UCSB-CHC/CHIRPS/V3/DAILY_RNL", readme)
         self.assertIn("ECMWF ERA5", readme)
         self.assertIn("10.15780/G2JQ0P", readme)
+        lines = readme.splitlines()
+        self.assertTrue(lines[0].endswith(f"retrieved with Weather Extractor {about.version()}"))
+        self.assertEqual(lines[-1], f"Cite as: {about.CITATION}")
+
+    def test_coordinates_have_five_decimals(self):
+        station = {"station": "s", "lat": -29.123456789, "lon": -53.987654321, "elev_m": 152.345}
+        self.assertEqual(station_values(station, ["station", "lat", "lon", "elev_m"]),
+                         {"station": "s", "lat": -29.12346, "lon": -53.98765, "elev_m": 152.3})
 
     def test_sat_product(self):
         result, _ = self.run_chirps(dataset="chirps_sat")

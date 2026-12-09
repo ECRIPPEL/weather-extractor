@@ -3,23 +3,23 @@ name=Weather Extractor
 qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
 description=Download weather and water data for your study area, directly in QGIS.
-version=2.5.3
+version=2.6.0
 author=Weather Extractor contributors
 email=elzonrippel@gmail.com
 about=Select your area and period, check data availability, and download the data you need.
-    • Gridded weather: NOAA AORC and ERA5-Land.
+    • Gridded weather: NOAA AORC, ERA5-Land, and CHIRPS 3.0.
     • Observations: streamflow, rainfall, water level, groundwater, and water quality from USGS, EPA, NOAA, and ANA HidroWeb.
     • Evapotranspiration: OpenET and MODIS.
     Export time series as CSV, station layers as GeoPackage, and climate files for SWAT+.
     See the documentation for installation and data coverage.
-    Requirements: ERA5-Land, OpenET, and MODIS require Google Earth Engine setup; NOAA AORC installs xarray, zarr, numcodecs, fsspec, and aiohttp with pip on first use.
+    Requirements: ERA5-Land, CHIRPS, OpenET, and MODIS require Google Earth Engine setup; NOAA AORC installs xarray, zarr, numcodecs, fsspec, and aiohttp with pip on first use.
 license=MIT
 category=Vector
-tags=weather,aorc,era5,era5-land,reanalysis,climate,usgs,ana,hidroweb,brazil,streamflow,precipitation,ghcn,water quality,evapotranspiration,openet,modis,earth engine,swat,hydrology
+tags=weather,aorc,era5,era5-land,chirps,reanalysis,climate,usgs,ana,hidroweb,brazil,streamflow,precipitation,ghcn,water quality,evapotranspiration,openet,modis,earth engine,swat,hydrology
 homepage=https://github.com/ECRIPPEL/weather-extractor
 repository=https://github.com/ECRIPPEL/weather-extractor
 tracker=https://github.com/ECRIPPEL/weather-extractor/issues
 icon=icon.svg
 experimental=False
 deprecated=False
-changelog=2.5.3 - 2026-12-04
+changelog=2.6.0 - 2026-12-09

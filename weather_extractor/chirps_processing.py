@@ -15,6 +15,7 @@ import threading
 import numpy as np
 import pandas as pd
 
+from .about import citation_line, retrieved_with
 from .aorc_processing import (
     OutputWriter,
     POINT_MODES,
@@ -295,7 +296,7 @@ def _write_year(writer, year, values, cell_of_window, labels, station_count, tim
 def _write_readme(path, settings, stations, warnings, grid):
     chosen = product(settings)
     lines = [
-        f"{chosen['name']} daily precipitation (UCSB Climate Hazards Center), retrieved with Weather Extractor",
+        f"{chosen['name']} daily precipitation (UCSB Climate Hazards Center), {retrieved_with()}",
         f"Source: Google Earth Engine collection {chosen['collection']}",
         f"Data accessed: {date.today().isoformat()}",
         f"Requested dates: {settings['start_year']}-01-01 through {settings['end_year']}-12-31",
@@ -321,5 +322,6 @@ def _write_readme(path, settings, stations, warnings, grid):
         "Cite as: Climate Hazards Center Infrared Precipitation with Stations version 3. CHIRPS3 Data "
         "Repository (2025). https://doi.org/10.15780/G2JQ0P",
         "CHIRPS is in the public domain. These are derived values, not original CHIRPS data.",
+        citation_line(),
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")

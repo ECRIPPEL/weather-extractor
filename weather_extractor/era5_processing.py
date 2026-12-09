@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 
+from .about import citation_line, retrieved_with
 from .aorc_processing import (
     EXTRA_VARIABLES,
     SOIL_COLUMNS,
@@ -460,7 +461,7 @@ def _write_year(writer, year, span, raw, variables, cell_of_window, labels, stat
 def _write_readme(path, settings, variables, timesteps, swat_pcp_step, timezone, stations, warnings, grid):
     today = date.today().isoformat()
     lines = [
-        "ECMWF ERA5-Land hourly reanalysis (Copernicus Climate Change Service), retrieved with Weather Extractor",
+        f"ECMWF ERA5-Land hourly reanalysis (Copernicus Climate Change Service), {retrieved_with()}",
         f"Source: Google Earth Engine collection {COLLECTION}",
         f"Data accessed: {today}",
         f"Requested local dates: {settings['start_year']}-01-01 through {settings['end_year']}-12-31",
@@ -505,5 +506,6 @@ def _write_readme(path, settings, variables, timesteps, swat_pcp_step, timezone,
         f"Generated using Copernicus Climate Change Service information {date.today().year}. Neither the "
         "European Commission nor ECMWF is responsible for any use of this information.",
         "These are derived values, not original ERA5-Land data.",
+        citation_line(),
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
