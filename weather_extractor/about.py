@@ -4,8 +4,11 @@ from configparser import ConfigParser
 from functools import lru_cache
 from pathlib import Path
 
-# The Zenodo DOI is filled in once the record is published.
-CITATION = "Rippel, E., Kavoo, T. (2026). Weather Extractor: a QGIS plugin for hydroclimatic data retrieval. Zenodo doi XXXXXXX"
+# Zenodo concept DOI: it always resolves to the latest version.
+CITATION = (
+    "Rippel, E., & Kavoo, T. (2026). Weather Extractor: a QGIS plugin for hydroclimatic data retrieval "
+    "[Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25018956"
+)
 # Decimals of the longitudes and latitudes written to the output files (about 1 m), as the agencies publish them.
 COORDINATE_DECIMALS = 5
 

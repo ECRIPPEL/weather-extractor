@@ -1,6 +1,6 @@
 # Weather Extractor
 
-**Version 2.6.0**
+**Version 2.6.1**
 
 Weather Extractor is a QGIS plugin for accessing hydroclimatic data from multiple sources in a single interface. It brings together gridded weather data from NOAA’s AORC, ERA5-Land and CHIRPS 3.0, observations from USGS, EPA, NOAA and Brazil’s ANA, and satellite-based evapotranspiration estimates from OpenET and MODIS.
 
@@ -16,7 +16,7 @@ Define your area of interest and period, explore available data, and download th
 
 In QGIS, open **Plugins > Manage and Install Plugins**, search for **Weather Extractor**, and click **Install Plugin**.
 
-Alternatively, download `Weather_Extractor-2.6.0.zip` from [Releases](https://github.com/ECRIPPEL/weather-extractor/releases) and install it through **Plugins > Manage and Install Plugins > Install from ZIP**.
+Alternatively, download `Weather_Extractor-2.6.1.zip` from [Releases](https://github.com/ECRIPPEL/weather-extractor/releases) and install it through **Plugins > Manage and Install Plugins > Install from ZIP**.
 
 ### NOAA AORC dependencies
 
@@ -143,7 +143,7 @@ Observed daily series include every day in the requested period, using `-99` for
 
 If you use Weather Extractor, please cite:
 
-> Rippel, E., Kavoo, T. (2026). *Weather Extractor: a QGIS plugin for hydroclimatic data retrieval*. Zenodo doi XXXXXXX
+> Rippel, E., & Kavoo, T. (2026). *Weather Extractor: a QGIS plugin for hydroclimatic data retrieval* [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.25018956
 
 Please also cite the datasets and methods used in your work:
 
