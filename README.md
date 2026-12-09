@@ -6,9 +6,11 @@ Weather Extractor is a QGIS plugin for accessing hydroclimatic data from multipl
 
 Define your area of interest and period, explore available data, and download the selected datasets directly within QGIS. For station-based observations, check data availability and preview monitoring locations on the map before downloading. Outputs include CSV time series, GeoPackage station layers and optional SWAT+ weather files.
 
-![Overview](docs/images/overview.jpg)
+<p align="center">
+  <img src="docs/images/overview.jpg" width="520" alt="Weather Extractor data sources on a map">
+</p>
 
-*Figure 1. Data sources within the same area of interest, in the Sacramento-San Joaquin River Delta, California: AORC grid cells (~800 m, cyan), ERA5-Land grid cells (~9 km, yellow), and USGS, EPA and NOAA monitoring stations (blue triangles for gauge stations; green circles for water quality stations).*
+<p align="center"><em>Figure 1. Data sources within the same area of interest, in the Sacramento-San Joaquin River Delta, California: AORC grid cells (~800 m, cyan), ERA5-Land grid cells (~9 km, yellow), and USGS, EPA and NOAA monitoring stations (blue triangles for gauge stations; green circles for water quality stations).</em></p>
 
 ## Installation
 
