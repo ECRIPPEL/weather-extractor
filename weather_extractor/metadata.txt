@@ -3,23 +3,23 @@ name=Weather Extractor
 qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
 description=Download weather and water data for your study area, directly in QGIS.
-version=2.6.1
-author=Weather Extractor contributors
+version=2.7.0
+author=Elzon Rippel and Thomas Kavoo
 email=elzonrippel@gmail.com
 about=Select your area and period, check data availability, and download the data you need.
-    • Gridded weather: NOAA AORC, ERA5-Land, and CHIRPS 3.0.
+    • Gridded weather: NOAA AORC, PRISM, gridMET, ERA5-Land, CHIRPS 3.0, TAMSAT, ARC2, and RFE2.
     • Observations: streamflow, rainfall, water level, groundwater, and water quality from USGS, EPA, NOAA, and ANA HidroWeb.
     • Evapotranspiration: OpenET and MODIS.
     Export time series as CSV, station layers as GeoPackage, and climate files for SWAT+.
     See the documentation for installation and data coverage.
-    Requirements: ERA5-Land, CHIRPS, OpenET, and MODIS require Google Earth Engine setup; NOAA AORC installs xarray, zarr, numcodecs, fsspec, and aiohttp with pip on first use.
+    Requirements: ERA5-Land, CHIRPS, gridMET, PRISM, OpenET, and MODIS require Google Earth Engine setup; NOAA AORC installs xarray, zarr, numcodecs, fsspec, and aiohttp with pip on first use. TAMSAT uses public daily NetCDF files; ARC2 and RFE2 use public daily gzip-binary files.
 license=MIT
 category=Vector
-tags=weather,aorc,era5,era5-land,chirps,reanalysis,climate,usgs,ana,hidroweb,brazil,streamflow,precipitation,ghcn,water quality,evapotranspiration,openet,modis,earth engine,swat,hydrology
+tags=weather,aorc,prism,gridmet,era5,era5-land,chirps,tamsat,arc2,rfe2,africa,reanalysis,climate,usgs,ana,hidroweb,brazil,streamflow,precipitation,ghcn,water quality,evapotranspiration,openet,modis,earth engine,swat,hydrology
 homepage=https://github.com/ECRIPPEL/weather-extractor
 repository=https://github.com/ECRIPPEL/weather-extractor
 tracker=https://github.com/ECRIPPEL/weather-extractor/issues
 icon=icon.svg
 experimental=False
 deprecated=False
-changelog=2.6.1 - 2026-12-09
+changelog=2.7.0 - 2026-12-16: Guard project-layer refresh after dialog widgets are deleted.

@@ -4,6 +4,7 @@ from pathlib import Path
 import time
 from zoneinfo import ZoneInfo
 
+from qgis.PyQt import sip
 from qgis.PyQt.QtCore import Qt, QTimer, pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
@@ -67,8 +68,8 @@ TAB_TITLES = ["1. Setup", "2. Gridded Data", "3. USGS Data", "4. HidroWeb Data",
 TAB_DESCRIPTIONS = [
     "Define the area of interest, output folder, timezone, and parallel processing first, then "
     "choose the data in the other tabs. The elevation raster is optional.",
-    "Gridded weather from NOAA AORC (USA, ~800 m), ERA5-Land (global, ~9 km), or CHIRPS 3.0 "
-    "rainfall (global, ~5.5 km): daily and hourly series, FAO-56 reference ET, and SWAT+ files.",
+    "Gridded weather from NOAA AORC, PRISM, gridMET, ERA5-Land, CHIRPS 3.0, or TAMSAT: daily and hourly series, "
+    "FAO-56 reference ET, and SWAT+ files.",
     "Observed data: USGS water quantity and quality, EPA Water Quality Portal samples, and "
     "NOAA GHCN daily and hourly rain gauges.",
     "ANA HidroWeb (Brazil): daily discharge, water level, and rainfall of the national "
@@ -79,7 +80,7 @@ TAB_DESCRIPTIONS = [
 DEFAULT_TIMEZONE = "Etc/GMT+6"
 PARALLEL_KEY = "weather_extractor/parallel_workers"
 # Files of each Run, to ask before replacing them: the subfolder of tabs 3 to 5, and what the
-# gridded tab writes in the output folder itself (plus its aorc_*, era5_* and chirps_* files).
+# gridded tab writes in the output folder itself (plus its dataset-specific files).
 TAB_OUTPUT_FOLDERS = {"usgs": "usgs_water_data", "hidroweb": "hidroweb_data", "et": "evapotranspiration"}
 GRIDDED_OUTPUTS = ("station_locations.csv", "weather_statistics.csv", "swatplus_weather")
 DATASET_KEY = "weather_extractor/gridded_dataset"
@@ -93,6 +94,13 @@ GRIDDED_DATASETS = {
     "aorc": {
         "label": "AORC (USA, ~800 m, from 1979)", "first_year": 1979, "first_tip": "From 1979 (data starts on 1979-02-01)",
         "name": "AORC", "cell": "~800 m", "min_block": 1.0, "variables": ALL_VARIABLES, "hourly": True,
+    },
+    "gridmet": {
+        "label": "gridMET (CONUS, ~4.6 km, daily from 1979)",
+        "tip": "Daily gridded meteorology from Earth Engine; select the standard weather fields and wind direction.",
+        "first_year": 1979, "first_tip": "From 1979", "name": "gridMET", "cell": "~4.6 km",
+        "min_block": 5.0, "variables": ("pcp", "tmp", "slr", "wnd", "rmin", "rmax", "sph", "th"),
+        "hourly": False,
     },
     "era5land": {
         "label": "ERA5-Land (global, ~9 km, from 1950)", "first_year": 1950, "first_tip": "From 1950",
@@ -109,16 +117,55 @@ GRIDDED_DATASETS = {
         "first_year": 1981, "first_tip": "From 1981", "name": "CHIRPS 3.0 SAT", "cell": "~5.5 km",
         "min_block": 6.0, "variables": ("pcp",), "hourly": False,
     },
+    "tamsat": {
+        "label": "TAMSAT (Africa, ~4 km, from 1983)",
+        "tip": "Daily rainfall from public TAMSAT v3.1 NetCDF files; one file is read per day.",
+        "first_year": 1983, "first_tip": "From 1983", "name": "TAMSAT", "cell": "~4 km",
+        "min_block": 4.0, "variables": ("pcp",), "hourly": False,
+    },
+    "arc2": {
+        "label": "ARC2 (Africa, ~11 km, daily from 1983)",
+        "tip": "Daily precipitation from NOAA CPC's public ARC2 binary archive; one full-domain file per day.",
+        "first_year": 1983, "first_tip": "From 1983", "name": "ARC2", "cell": "~11 km",
+        "min_block": 10.0, "variables": ("pcp",), "hourly": False,
+    },
+    "rfe2": {
+        "label": "RFE2 (Africa, ~11 km, daily from 2001)",
+        "tip": "Daily precipitation from NOAA CPC's public RFE2 binary archive; one full-domain file per day.",
+        "first_year": 2001, "first_tip": "From 2001", "name": "RFE2", "cell": "~11 km",
+        "min_block": 10.0, "variables": ("pcp",), "hourly": False,
+    },
+    "prism": {
+        "label": "PRISM (CONUS, ~4.6 km, daily from 1981)",
+        "tip": "Daily precipitation and Tmin/Tmax from Earth Engine; uses the configured project.",
+        "first_year": 1981, "first_tip": "From 1981", "name": "PRISM", "cell": "~4.6 km",
+        "min_block": 5.0, "variables": ("pcp", "tmp"), "hourly": False,
+    },
 }
 # Read through Google Earth Engine, with the setup of tab 5.
-EARTH_ENGINE_DATASETS = ("era5land", "chirps_rnl", "chirps_sat")
+EARTH_ENGINE_DATASETS = ("era5land", "chirps_rnl", "chirps_sat", "gridmet", "prism")
+GRIDMET_VARIABLE_PRESENTATION = {
+    "pcp": ("Precipitation (pr)", "Daily precipitation total (mm)"),
+    "tmp": ("Tmin + Tmax (tmmn/tmmx)", "Daily minimum and maximum temperature (°C)"),
+    "slr": ("Solar radiation (srad)", "Daily mean downward shortwave radiation (MJ/m²/day)"),
+    "wnd": ("Wind speed (vs)", "Daily wind speed at 10 m (m/s)"),
+    "rmin": ("Minimum RH (rmin)", "Daily minimum relative humidity (%)"),
+    "rmax": ("Maximum RH (rmax)", "Daily maximum relative humidity (%)"),
+    "sph": ("Specific humidity (sph)", "Daily specific humidity (kg/kg)"),
+    "th": ("Wind direction (th)", "Daily wind direction (degrees clockwise from north)"),
+}
 # Without any progress for this long, the progress line says the server is not answering.
 STALL_SECONDS = 300
 SERVER_NAMES = {
     "aorc": "The AORC archive (AWS)",
     "era5land": "Google Earth Engine",
+    "gridmet": "Google Earth Engine",
     "chirps_rnl": "Google Earth Engine",
     "chirps_sat": "Google Earth Engine",
+    "prism": "Google Earth Engine",
+    "tamsat": "The TAMSAT public NetCDF archive",
+    "arc2": "The NOAA CPC ARC2 public archive",
+    "rfe2": "The NOAA CPC RFE2 public archive",
     "usgs": "The USGS, EPA, or NOAA service",
     "hidroweb": "The HidroWeb portal (ANA)",
     "et": "Google Earth Engine",
@@ -207,6 +254,7 @@ class WeatherExtractorDialog(QDialog):
         project.layersAdded.connect(self._refresh_layer_combo)
         project.layersRemoved.connect(self._refresh_layer_combo)
         self.finished.connect(self._stop_following_layers)
+        self.layer_combo.destroyed.connect(self._stop_following_layers)
 
         self.shapefile_edit = QLineEdit()
         self.shapefile_edit.setPlaceholderText("Select a polygon file (.shp, .gpkg, .geojson)")
@@ -323,7 +371,10 @@ class WeatherExtractorDialog(QDialog):
                 self.dataset.setItemData(self.dataset.count() - 1, dataset["tip"], Qt.ItemDataRole.ToolTipRole)
         saved = self.dataset.findData(QgsSettings().value(DATASET_KEY, "aorc"))
         self.dataset.setCurrentIndex(max(0, saved))
-        self.dataset.setToolTip("ERA5-Land and CHIRPS come from Google Earth Engine")
+        self.dataset.setToolTip(
+            "ERA5-Land, CHIRPS, gridMET, and PRISM use Google Earth Engine; AORC, TAMSAT, ARC2, "
+            "and RFE2 use direct public data."
+        )
 
         latest_complete_year = max(1979, date.today().year - 1)
         self.start_year = QSpinBox()
@@ -372,7 +423,8 @@ class WeatherExtractorDialog(QDialog):
         )
         self.parallel_workers.valueChanged.connect(lambda value: QgsSettings().setValue(PARALLEL_KEY, value))
         self.parallel_workers.setToolTip(
-            "Tasks run at once in every tab: AORC years and web requests; higher is faster, AORC uses more memory"
+            "Tasks run at once in every tab: AORC years and web requests. Direct datasets use at most "
+            "4 requests; Earth Engine uses the selected count. AORC uses more memory."
         )
 
         period_form.addRow("Dataset", self.dataset)
@@ -403,6 +455,7 @@ class WeatherExtractorDialog(QDialog):
         )
 
         self.variable_checks = {}
+        self.variable_labels = {}
         variables_widget = QWidget()
         variables_grid = QGridLayout(variables_widget)
         variables_grid.setContentsMargins(0, 0, 0, 0)
@@ -425,12 +478,17 @@ class WeatherExtractorDialog(QDialog):
                 ("evap", "Evaporation", "Total evaporation, with transpiration (mm); CSV only"),
                 ("runoff", "Runoff", "Surface and subsurface runoff (mm); CSV only"),
                 ("soil", "Soil moisture", "Water fraction of 4 layers (0-7, 7-28, 28-100, 100-289 cm); CSV only"),
+                ("rmin", "Minimum relative humidity", "Daily minimum relative humidity (%)"),
+                ("rmax", "Maximum relative humidity", "Daily maximum relative humidity (%)"),
+                ("sph", "Specific humidity", "Daily specific humidity (kg/kg)"),
+                ("th", "Wind direction", "Daily wind direction (degrees clockwise from north)"),
             ]
         ):
             check = QCheckBox(label)
             check.setChecked(key not in ("eto",) + ERA5_ONLY)
             check.setToolTip(tooltip)
             self.variable_checks[key] = check
+            self.variable_labels[key] = (label, tooltip)
             variables_grid.addWidget(check, index // 3, index % 3)
         variables_label = QLabel("Climate variables")
         variables_label.setToolTip(
@@ -720,7 +778,10 @@ class WeatherExtractorDialog(QDialog):
             existing = target.is_dir() and any(target.iterdir())
         else:
             existing = any((folder / name).exists() for name in GRIDDED_OUTPUTS) or any(
-                next(folder.glob(pattern), None) is not None for pattern in ("aorc_*", "era5_*", "chirps_*")
+                next(folder.glob(pattern), None) is not None
+                for pattern in (
+                    "aorc_*", "era5_*", "chirps_*", "prism_*", "tamsat_*", "arc2_*", "rfe2_*"
+                )
             )
         if not existing:
             return True
@@ -868,6 +929,9 @@ class WeatherExtractorDialog(QDialog):
 
     def _refresh_layer_combo(self, *_):
         """The polygon layers of the project, kept current; the chosen layer stays chosen."""
+        if sip.isdeleted(self.layer_combo):
+            self._stop_following_layers()
+            return
         current = self.layer_combo.currentData()
         self.layer_combo.blockSignals(True)
         self.layer_combo.clear()
@@ -1052,7 +1116,12 @@ class WeatherExtractorDialog(QDialog):
         self._update_grid_choices()
         for variable, check in self.variable_checks.items():
             check.setVisible(variable in dataset["variables"])
-        # CHIRPS is daily only: no hourly CSV, and daily SWAT+ precipitation.
+            label, tooltip = self.variable_labels[variable]
+            if key == "gridmet" and variable in GRIDMET_VARIABLE_PRESENTATION:
+                label, tooltip = GRIDMET_VARIABLE_PRESENTATION[variable]
+            check.setText(label)
+            check.setToolTip(tooltip)
+        # These datasets are daily only: no hourly CSV, and daily SWAT+ precipitation.
         self.hourly_step.setVisible(dataset["hourly"])
         if not dataset["hourly"]:
             self.daily_step.setChecked(True)
@@ -1277,6 +1346,16 @@ class WeatherExtractorDialog(QDialog):
             return self._invalid(TAB_GRIDDED, "No climate variables", "Select at least one variable.")
         if not settings["write_csv"] and not settings["write_swat"]:
             return self._invalid(TAB_GRIDDED, "No output selected", "Choose CSV, SWAT+ climate files, or both.")
+        if (
+            settings["dataset"] == "gridmet"
+            and settings["write_swat"]
+            and not any(variable in settings["variables"] for variable in ("pcp", "tmp", "slr", "wnd"))
+        ):
+            return self._invalid(
+                TAB_GRIDDED,
+                "No SWAT+ variables selected",
+                "GRIDMET SWAT+ files need precipitation, temperature, solar radiation, or wind speed.",
+            )
         if settings["write_csv"] and not settings["timesteps"]:
             return self._invalid(TAB_GRIDDED, "No time step", "Check Daily, Hourly, or both.")
         if settings["station_ids"] is not None:
