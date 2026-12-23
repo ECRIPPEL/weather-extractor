@@ -71,9 +71,9 @@ RESULT_TITLES = {"aorc": "Gridded weather", "usgs": "USGS data", "hidroweb": "Hi
 CHECK_FUNCTIONS = {"usgs": "usgs_inventory", "hidroweb": "hidroweb_inventory"}
 GRID_PREVIEW_GROUP = "Gridded data (preview)"
 ET_CHECK_GROUP = "Evapotranspiration (preview)"
-# Name of the single region of tab 5 when the whole area of interest is one series.
+# Name of the single region of tab 4 when the whole area of interest is one series.
 WHOLE_AREA = "area of interest"
-# Tab 5 check layer, one point at the centroid of each polygon: ET data -> (legend label, color).
+# Tab 4 check layer, one point at the centroid of each polygon: ET data -> (legend label, color).
 ET_DATA_STYLES = {
     "all": ("Data for every product", "51,160,44"),
     "some": ("Data for some products", "255,127,0"),
@@ -133,7 +133,7 @@ class WeatherExtractorPlugin:
         # Settings of the NOAA AORC extraction waiting for its dependencies.
         self._pending_extraction = None
         self._pending_preview = None
-        # (name, geometry) of the polygons of the last tab 5 check, drawn on the map when it ends.
+        # (name, geometry) of the polygons of the last tab 4 check, drawn on the map when it ends.
         self._et_check_regions = []
 
     def initGui(self):
@@ -221,7 +221,7 @@ class WeatherExtractorPlugin:
             self._task_active = False
             raise
 
-    # -- Availability checks (USGS and HidroWeb tabs) ------------------------
+    # -- Availability checks (observed-data sources) ------------------------
 
     def _start_check(self, kind, settings):
         dialog = self.dialog
@@ -392,7 +392,7 @@ class WeatherExtractorPlugin:
             from .et_processing import import_earth_engine
             from .et_tab import earth_engine_library_paths
 
-            # The Earth Engine setup was confirmed by the dialog; the project is the one of tab 5.
+            # The Earth Engine setup was confirmed by the dialog; the project is the one of tab 4.
             try:
                 ee = import_earth_engine(earth_engine_library_paths())
             except Exception as exc:
@@ -556,14 +556,14 @@ class WeatherExtractorPlugin:
         self._running_message()
 
     def _et_regions(self, settings):
-        """Tab 5 regions as (name, geometry): each polygon of tab 1, or the whole area as one."""
+        """Tab 4 regions as (name, geometry): each polygon of tab 1, or the whole area as one."""
         geometry = self._get_aoi_geometry(settings, show=False)
         if settings["et"].get("area_mode") == "polygons":
             return geometry, self._aoi_features(settings, show=False)[1]
         return geometry, [(WHOLE_AREA, geometry)]
 
     def _start_et_check(self, settings):
-        """Tab 5 'Check available data': months with OpenET and MODIS images, per polygon."""
+        """Tab 4 'Check available data': months with OpenET and MODIS images, per polygon."""
         dialog = self.dialog
         if dialog is None or self._task_active:
             return

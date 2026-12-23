@@ -51,9 +51,9 @@ VECTOR_FILE_FILTER = (
 VECTOR_FILE_SUFFIXES = (".shp", ".gpkg", ".geojson", ".json")
 
 
-TAB_AREA, TAB_GRIDDED, TAB_USGS, TAB_HIDROWEB, TAB_ET = range(5)
+TAB_AREA, TAB_GRIDDED, TAB_OBSERVED, TAB_ET = range(4)
 # With a point of interest there is no area: these tabs need a polygon and are turned off.
-POLYGON_TABS = (TAB_USGS, TAB_HIDROWEB, TAB_ET)
+POLYGON_TABS = (TAB_OBSERVED, TAB_ET)
 # Grid size choices of tab 2 ({cell}: the cell size of the dataset). "points" needs a point
 # file in tab 1 ('Load a point of interest'); the others need a polygon area.
 GRID_CHOICES = [
@@ -63,23 +63,28 @@ GRID_CHOICES = [
     ("single", "Centroid of the area of interest"),
     ("block", "Custom grid"),
 ]
-TAB_TITLES = ["1. Setup", "2. Gridded Data", "3. USGS Data", "4. HidroWeb Data", "5. Remote Sensing"]
+TAB_TITLES = ["1. Setup", "2. Gridded Data", "3. Observed Data", "4. Remote Sensing"]
+# Sources of tab 3, by country: kind of observed data -> combo label. A new country is one more
+# entry here, with its widget in observed_tabs.
+OBSERVED_SOURCES = {
+    "usgs": "United States: USGS, EPA, NOAA",
+    "hidroweb": "Brazil: ANA",
+}
+OBSERVED_KEY = "weather_extractor/observed_source"
 # Tooltips of the tab titles: what each tab downloads.
 TAB_DESCRIPTIONS = [
     "Define the area of interest, output folder, timezone, and parallel processing first, then "
     "choose the data in the other tabs. The elevation raster is optional.",
     "Gridded weather from NOAA AORC, PRISM, gridMET, ERA5-Land, CHIRPS 3.0, or TAMSAT: daily and hourly series, "
     "FAO-56 reference ET, and SWAT+ files.",
-    "Observed data: USGS water quantity and quality, EPA Water Quality Portal samples, and "
-    "NOAA GHCN daily and hourly rain gauges.",
-    "ANA HidroWeb (Brazil): daily discharge, water level, and rainfall of the national "
-    "hydrometeorological network.",
+    "Observed data. United States: USGS water quantity and quality, EPA Water Quality Portal samples, "
+    "and NOAA GHCN rain gauges. Brazil: ANA daily discharge, water level, and rainfall.",
     "Remote sensing evapotranspiration: monthly OpenET and MODIS means over the area of interest "
     "or over each of its polygons.",
 ]
 DEFAULT_TIMEZONE = "Etc/GMT+6"
 PARALLEL_KEY = "weather_extractor/parallel_workers"
-# Files of each Run, to ask before replacing them: the subfolder of tabs 3 to 5, and what the
+# Files of each Run, to ask before replacing them: the subfolder of tabs 3 and 4, and what the
 # gridded tab writes in the output folder itself (plus its dataset-specific files).
 TAB_OUTPUT_FOLDERS = {"usgs": "usgs_water_data", "hidroweb": "hidroweb_data", "et": "evapotranspiration"}
 GRIDDED_OUTPUTS = ("station_locations.csv", "weather_statistics.csv", "swatplus_weather")
@@ -95,25 +100,31 @@ GRIDDED_DATASETS = {
         "label": "AORC (USA, ~800 m, from 1979)", "first_year": 1979, "first_tip": "From 1979 (data starts on 1979-02-01)",
         "name": "AORC", "cell": "~800 m", "min_block": 1.0, "variables": ALL_VARIABLES, "hourly": True,
     },
+    "prism": {
+        "label": "PRISM (USA, ~4.6 km, from 1981)",
+        "tip": "Daily precipitation and Tmin/Tmax from Earth Engine; uses the configured project.",
+        "first_year": 1981, "first_tip": "From 1981", "name": "PRISM", "cell": "~4.6 km",
+        "min_block": 5.0, "variables": ("pcp", "tmp"), "hourly": False,
+    },
     "gridmet": {
-        "label": "gridMET (CONUS, ~4.6 km, daily from 1979)",
+        "label": "gridMET (USA, ~4.6 km, from 1979)",
         "tip": "Daily gridded meteorology from Earth Engine; select the standard weather fields and wind direction.",
         "first_year": 1979, "first_tip": "From 1979", "name": "gridMET", "cell": "~4.6 km",
         "min_block": 5.0, "variables": ("pcp", "tmp", "slr", "wnd", "rmin", "rmax", "sph", "th"),
         "hourly": False,
     },
     "era5land": {
-        "label": "ERA5-Land (global, ~9 km, from 1950)", "first_year": 1950, "first_tip": "From 1950",
+        "label": "ERA5-Land (World, ~9 km, from 1950)", "first_year": 1950, "first_tip": "From 1950",
         "name": "ERA5-Land", "cell": "~9 km", "min_block": 10.0, "variables": ALL_VARIABLES + ERA5_ONLY,
         "hourly": True,
     },
     "chirps_rnl": {
-        "label": "CHIRPS 3.0 RNL (~5.5 km, from 1981)", "tip": "Daily rain, with reanalyses from ERA5. Ideal for long-term historical research",
+        "label": "CHIRPS 3.0 RNL (World, ~5.5 km, from 1981)", "tip": "Daily rain, with reanalyses from ERA5. Ideal for long-term historical research",
         "first_year": 1981, "first_tip": "From 1981", "name": "CHIRPS 3.0 RNL", "cell": "~5.5 km",
         "min_block": 6.0, "variables": ("pcp",), "hourly": False,
     },
     "chirps_sat": {
-        "label": "CHIRPS 3.0 SAT (~5.5 km, from 1981)", "tip": "Daily rain, with satellite downscaling; It captures short, intense convective storms better than reanalysis",
+        "label": "CHIRPS 3.0 SAT (World, ~5.5 km, from 1981)", "tip": "Daily rain, with satellite downscaling; It captures short, intense convective storms better than reanalysis",
         "first_year": 1981, "first_tip": "From 1981", "name": "CHIRPS 3.0 SAT", "cell": "~5.5 km",
         "min_block": 6.0, "variables": ("pcp",), "hourly": False,
     },
@@ -124,25 +135,19 @@ GRIDDED_DATASETS = {
         "min_block": 4.0, "variables": ("pcp",), "hourly": False,
     },
     "arc2": {
-        "label": "ARC2 (Africa, ~11 km, daily from 1983)",
+        "label": "ARC2 (Africa, ~11 km, from 1983)",
         "tip": "Daily precipitation from NOAA CPC's public ARC2 binary archive; one full-domain file per day.",
         "first_year": 1983, "first_tip": "From 1983", "name": "ARC2", "cell": "~11 km",
         "min_block": 10.0, "variables": ("pcp",), "hourly": False,
     },
     "rfe2": {
-        "label": "RFE2 (Africa, ~11 km, daily from 2001)",
+        "label": "RFE2 (Africa, ~11 km, from 2001)",
         "tip": "Daily precipitation from NOAA CPC's public RFE2 binary archive; one full-domain file per day.",
         "first_year": 2001, "first_tip": "From 2001", "name": "RFE2", "cell": "~11 km",
         "min_block": 10.0, "variables": ("pcp",), "hourly": False,
     },
-    "prism": {
-        "label": "PRISM (CONUS, ~4.6 km, daily from 1981)",
-        "tip": "Daily precipitation and Tmin/Tmax from Earth Engine; uses the configured project.",
-        "first_year": 1981, "first_tip": "From 1981", "name": "PRISM", "cell": "~4.6 km",
-        "min_block": 5.0, "variables": ("pcp", "tmp"), "hourly": False,
-    },
 }
-# Read through Google Earth Engine, with the setup of tab 5.
+# Read through Google Earth Engine, with the setup of tab 4.
 EARTH_ENGINE_DATASETS = ("era5land", "chirps_rnl", "chirps_sat", "gridmet", "prism")
 GRIDMET_VARIABLE_PRESENTATION = {
     "pcp": ("Precipitation (pr)", "Daily precipitation total (mm)"),
@@ -533,20 +538,20 @@ class WeatherExtractorDialog(QDialog):
         self.hidroweb_tab.checkRequested.connect(lambda: self._check_clicked("hidroweb"))
         self.hidroweb_tab.selectionChanged.connect(self._update_run_buttons)
         self.hidroweb_tab.run_button.clicked.connect(lambda: self._run_clicked("hidroweb"))
-        # Observed-data tabs: kind -> (tab, tab index, check signal).
+        # Observed-data sources: kind -> (widget, tab index, check signal).
         self.observed_tabs = {
-            "usgs": (self.usgs_tab, TAB_USGS, self.usgsCheckRequested),
-            "hidroweb": (self.hidroweb_tab, TAB_HIDROWEB, self.hidrowebCheckRequested),
+            "usgs": (self.usgs_tab, TAB_OBSERVED, self.usgsCheckRequested),
+            "hidroweb": (self.hidroweb_tab, TAB_OBSERVED, self.hidrowebCheckRequested),
         }
 
         # Each data tab has its own Run button; it turns into Cancel while that tab runs.
-        # Below the options, as 'Check available data' in tabs 3 and 4: the stations on the map, no download.
+        # Below the options, as 'Check available data' in tab 3: the stations on the map, no download.
         self.grid_preview_button = QPushButton("Check available data")
         self.grid_preview_button.setToolTip("Show the stations on the map, without downloading data")
         self.grid_preview_button.clicked.connect(self._preview_clicked)
         self.grid_preview_status = QLabel(GRID_PREVIEW_HINT)
         self.grid_preview_status.setWordWrap(True)
-        # As in tabs 3 and 4: Run downloads only the preview stations selected on the map.
+        # As in tab 3: Run downloads only the preview stations selected on the map.
         self.grid_only_selected = QCheckBox("Only stations selected on the map")
         self.grid_only_selected.setToolTip("Run downloads only the preview stations selected on the map")
         self.grid_only_selected.toggled.connect(self._update_grid_counter)
@@ -579,15 +584,14 @@ class WeatherExtractorDialog(QDialog):
             ),
             TAB_TITLES[TAB_GRIDDED],
         )
-        self.tabs.addTab(self.usgs_tab, TAB_TITLES[TAB_USGS])
-        self.tabs.addTab(self.hidroweb_tab, TAB_TITLES[TAB_HIDROWEB])
+        self.tabs.addTab(self._observed_page(), TAB_TITLES[TAB_OBSERVED])
         self.tabs.addTab(self.et_tab, TAB_TITLES[TAB_ET])
-        # Widen the window rather than hide or clip tab titles.
+        # Widen the window rather than hide or clip tab titles, or the columns of the tab 3 tables.
         self.tabs.setUsesScrollButtons(False)
         bar = self.tabs.tabBar()
         titles = sum(bar.tabSizeHint(i).width() for i in range(bar.count()))
         margins = layout.contentsMargins()
-        self.setMinimumWidth(max(540, titles + margins.left() + margins.right() + 4))
+        self.setMinimumWidth(max(640, titles + margins.left() + margins.right() + 4))
         for index, description in enumerate(TAB_DESCRIPTIONS):
             self.tabs.setTabToolTip(index, description)
 
@@ -601,6 +605,10 @@ class WeatherExtractorDialog(QDialog):
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(True)
 
+        # Lists open below their field; some styles open them over it, upwards.
+        for combo in self.tabs.findChildren(QComboBox):
+            combo.setStyleSheet("combobox-popup: 0;")
+        self.dataset.setMaxVisibleItems(15)
         layout.addWidget(self.tabs)
         layout.addWidget(self.progress_label)
         layout.addWidget(self.progress_bar)
@@ -655,6 +663,35 @@ class WeatherExtractorDialog(QDialog):
         self._update_dataset_widgets()
         self._update_run_buttons()
 
+    def _observed_page(self):
+        """Tab 3: the source selector, and below it the options of the chosen source."""
+        self.observed_source = QComboBox()
+        self.observed_source.setToolTip("Country and agencies of the observed data")
+        self.observed_stack = QStackedWidget()
+        for kind, label in OBSERVED_SOURCES.items():
+            self.observed_source.addItem(label, kind)
+            widget = self.observed_tabs[kind][0]
+            widget.layout().setContentsMargins(0, 0, 0, 0)
+            self.observed_stack.addWidget(widget)
+        saved = self.observed_source.findData(QgsSettings().value(OBSERVED_KEY, "usgs"))
+        self.observed_source.setCurrentIndex(max(0, saved))
+        self.observed_stack.setCurrentIndex(self.observed_source.currentIndex())
+        self.observed_source.currentIndexChanged.connect(self._observed_source_changed)
+        page = QWidget()
+        column = QVBoxLayout(page)
+        source_form = QFormLayout()
+        source_label = QLabel("Source")
+        # The width of the longest label below, so the fields line up.
+        source_label.setMinimumWidth(QLabel("Search margin").sizeHint().width())
+        source_form.addRow(source_label, self.observed_source)
+        column.addLayout(source_form)
+        column.addWidget(self.observed_stack, 1)
+        return page
+
+    def _observed_source_changed(self, index):
+        self.observed_stack.setCurrentIndex(index)
+        QgsSettings().setValue(OBSERVED_KEY, self.observed_source.currentData())
+
     @staticmethod
     def _tab_page(*widgets, footer=None):
         page = QWidget()
@@ -694,6 +731,11 @@ class WeatherExtractorDialog(QDialog):
             running_here = self._running_kind == kind
             button.setText("Cancel" if running_here else "Run")
             button.setEnabled(running_here or ready[kind])
+        # The Cancel button of a check or download is in the page of its source.
+        self.observed_source.setEnabled(
+            not self._running and not self._previewing
+            and not any(tab._checking for tab, _, _ in self.observed_tabs.values())
+        )
         self.grid_preview_button.setText("Cancel check" if self._previewing else "Check available data")
         self.grid_preview_button.setEnabled(self._previewing or idle)
 
@@ -818,7 +860,7 @@ class WeatherExtractorDialog(QDialog):
         self._update_run_buttons()
 
     def _et_check_clicked(self):
-        """Tab 5: which polygons have ET data in the period, before downloading."""
+        """Tab 4: which polygons have ET data in the period, before downloading."""
         if self.et_tab._checking:
             self.cancelRequested.emit()
             return
@@ -836,7 +878,7 @@ class WeatherExtractorDialog(QDialog):
         self.etCheckRequested.emit(self.get_settings())
 
     def set_et_checking(self, checking):
-        """The tab 5 check running in the background."""
+        """The tab 4 check running in the background."""
         self.et_tab.set_checking(checking)
         for group in self._input_groups[:2]:
             group.setEnabled(not checking)
@@ -1163,7 +1205,7 @@ class WeatherExtractorDialog(QDialog):
         return sorted({feature["station"] for feature in layer.selectedFeatures()})
 
     def _update_grid_counter(self, *_):
-        """Stations the next Run downloads, as the 'Selected' counter of tabs 3 and 4."""
+        """Stations the next Run downloads, as the 'Selected' counter of tab 3."""
         layer = self._grid_preview_layer()
         if layer is None:
             self.grid_counter.setText("")
@@ -1298,7 +1340,7 @@ class WeatherExtractorDialog(QDialog):
         return True
 
     def validate_observed(self, kind):
-        """Checks for tab 3 (USGS data) or tab 4 (HidroWeb data)."""
+        """Checks for a source of tab 3 (observed data)."""
         tab, index, _ = self.observed_tabs[kind]
         if tab.inventory is None:
             return self._invalid(index, "Check available data first", "Press 'Check available data' first.")
@@ -1314,7 +1356,7 @@ class WeatherExtractorDialog(QDialog):
         return True
 
     def validate_et(self):
-        """Checks for tab 5 (evapotranspiration), then the Google Earth Engine setup steps."""
+        """Checks for tab 4 (evapotranspiration), then the Google Earth Engine setup steps."""
         settings = self.et_tab.get_settings()
         if settings["start_year"] > settings["end_year"]:
             return self._invalid(TAB_ET, "Invalid year range", "The first year must be on or before the last year.")

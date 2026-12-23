@@ -1,4 +1,4 @@
-"""HidroWeb Data tab (ANA, Brazil): availability check, selection table, and map preview."""
+"""Brazil source of the Observed Data tab (ANA): availability check, selection table, and map preview."""
 
 from datetime import date, timedelta
 

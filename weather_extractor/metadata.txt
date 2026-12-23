@@ -4,7 +4,7 @@ qgisMinimumVersion=3.40
 qgisMaximumVersion=4.99
 description=Download weather and water data for your study area, directly in QGIS.
 version=2.7.1
-author=Elzon Rippel and Thomas Kavoo
+author=Elzon Rippel, Thomas Kavoo
 email=elzonrippel@gmail.com
 about=Select your area and period, check data availability, and download the data you need.
     • Gridded weather: NOAA AORC, PRISM, gridMET, ERA5-Land, CHIRPS 3.0, TAMSAT, ARC2, and RFE2.

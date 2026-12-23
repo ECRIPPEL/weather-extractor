@@ -1,4 +1,4 @@
-"""'Check available data' of the HidroWeb Data tab: ANA stations in the AOI, from the inventory only."""
+"""'Check available data' of the Observed Data tab: ANA stations in the AOI, from the inventory only."""
 
 from datetime import datetime
 import math

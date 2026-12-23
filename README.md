@@ -37,7 +37,7 @@ Start in **Setup** to define your area of interest and output settings. Then cho
 
 ### 1. Setup
 
-Define the area of interest using a polygon file, an existing project layer, a shape drawn on the map, or manually entered bounds. For gridded data only, you can instead load a point file with **Load a point of interest**; the USGS Data, HidroWeb Data and Remote Sensing tabs need a polygon area and are turned off.
+Define the area of interest using a polygon file, an existing project layer, a shape drawn on the map, or manually entered bounds. For gridded data only, you can instead load a point file with **Load a point of interest**; the Observed Data and Remote Sensing tabs need a polygon area and are turned off.
 
 A polygon layer can hold several areas of interest, such as watersheds or sub-basins. All polygons are included by default. To use only some of them, select them in QGIS and enable **Use only polygons selected on the map** (**Multiple polygons**). The chosen area is used consistently for previews, availability checks and downloads.
 
@@ -92,7 +92,11 @@ Points and polygons are named after a name or id attribute when the layer has on
 
 PRISM station layouts use the native ~4.6 km Earth Engine grid: the original grid creates one station per native cell, point and polygon-centroid modes select the nearest native cell, and custom grids average the native cells they contain without raster resampling. PRISM provides precipitation (mm) and Tmin/Tmax (°C); additional daily PRISM bands such as mean temperature, dew point and vapor-pressure deficit are not included in this integration. gridMET similarly preserves its native grid cells; custom-grid means include the cells in each block, with wind direction averaged circularly. TAMSAT, ARC2 and RFE2 likewise keep their published native grid for original-grid output and calculate custom-grid means from the native source cells.
 
-### 3. USGS Data
+### 3. Observed Data
+
+Choose the **Source** by country. The options below it change with the source.
+
+#### United States: USGS, EPA, NOAA
 
 Access observations from several monitoring networks:
 
@@ -106,17 +110,17 @@ Uncheck unwanted datasets or keep only stations selected on the map, then click 
 
 ![USGS Data](docs/images/usgs_data.png)
 
-*Figure 5. Available datasets and monitoring locations in the USGS Data tab.*
+*Figure 5. Available datasets and monitoring locations for the United States in the Observed Data tab.*
 
-### 4. HidroWeb Data
+#### Brazil: ANA
 
 Download daily streamflow, water level and rainfall observations from Brazil’s national monitoring network, managed by ANA.
 
-Follow the same workflow as in the USGS Data tab: check availability, select stations and download the observations. Each time-series file contains dates and values; `hidroweb_index.csv` stores the station metadata.
+Follow the same workflow as for the United States: check availability, select stations and download the observations. Each time-series file contains dates and values; `hidroweb_index.csv` stores the station metadata.
 
 Downloads use ANA’s public service, at approximately one series per second, or HidroWebService when ANA credentials are provided. The plugin does not save your password.
 
-### 5. Remote Sensing
+### 4. Remote Sensing
 
 Download monthly actual evapotranspiration estimates through Google Earth Engine, averaged over the whole area of interest or over each of its polygons (**Area**: one series per polygon, in a `polygon` column):
 

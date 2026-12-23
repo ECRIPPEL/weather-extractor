@@ -1,4 +1,4 @@
-"""Daily series offered in the HidroWeb Data tab (ANA, Brazilian hydrometeorological network)."""
+"""Daily series offered in the Observed Data tab (ANA, Brazilian hydrometeorological network)."""
 
 DAILY = "daily"
 COLUMNS = [DAILY]

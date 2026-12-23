@@ -109,7 +109,7 @@ class EtTab(QWidget):
         form.addRow(note)
         column.addWidget(self.group)
 
-        # As in tabs 3 and 4: the polygons with ET data on the map, before any download.
+        # As in tab 3: the polygons with ET data on the map, before any download.
         self.check_button = QPushButton("Check available data")
         self.check_button.setToolTip("Find the ET data of each polygon in the period, without downloading it")
         self.check_button.clicked.connect(self.checkRequested.emit)
@@ -192,7 +192,7 @@ class EtTab(QWidget):
         return [feature["polygon"] for feature in layer.selectedFeatures()]
 
     def _update_counter(self, *_):
-        """Polygons the next Run downloads, as the 'Selected' counter of tabs 3 and 4."""
+        """Polygons the next Run downloads, as the 'Selected' counter of tab 3."""
         layer = self._check_layer()
         if layer is None:
             self.counter.setText("")
@@ -244,7 +244,7 @@ class EtTab(QWidget):
             f"{mark[has_project]}  3. Select your Google Cloud project in the plugin\n"
             "      (Plugins > Google Earth Engine > Set Project).\n"
             "      Then paste its ID in the 'Google Earth Engine\n"
-            "      project' box of tab 5.\n\n"
+            "      project' box of tab 4.\n\n"
             f"No Earth Engine access yet? Register a project at {REGISTER_URL}",
             QMessageBox.StandardButton.Ok,
             self,

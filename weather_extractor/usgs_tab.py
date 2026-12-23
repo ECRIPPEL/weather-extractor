@@ -1,4 +1,4 @@
-"""USGS Data tab (USGS, Water Quality Portal, NOAA GHCN): availability check, selection tables, and map preview."""
+"""United States source of the Observed Data tab (USGS, WQP, NOAA GHCN): availability check, selection tables, and map preview."""
 
 from datetime import date, timedelta
 
