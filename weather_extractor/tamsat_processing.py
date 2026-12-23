@@ -25,6 +25,7 @@ from .aorc_processing import (
     write_warnings,
 )
 from .chirps_processing import daily_stamps
+from .downloads import fetch
 from .era5_processing import station_means
 
 
@@ -118,19 +119,17 @@ def raster_url(day):
 
 
 def open_tamsat_raster(day):
-    """Download and open one daily TAMSAT rainfall field through GDAL."""
+    """Download and open one daily TAMSAT rainfall field through GDAL; None when the archive has no file."""
     from osgeo import gdal
 
     url = raster_url(day)
+    content = fetch(url, urlopen)
+    if content is None:
+        return None
     descriptor, path = tempfile.mkstemp(prefix="weather-extractor-tamsat-", suffix=".nc")
     os.close(descriptor)
     try:
-        with urlopen(url, timeout=60) as response, open(path, "wb") as target:
-            while True:
-                chunk = response.read(1024 * 1024)
-                if not chunk:
-                    break
-                target.write(chunk)
+        Path(path).write_bytes(content)
         dataset = gdal.Open(f'NETCDF:"{path}":{VARIABLE}', gdal.GA_ReadOnly)
         if dataset is None:
             detail = gdal.GetLastErrorMsg()
@@ -204,22 +203,38 @@ def _grid_layout(dataset, geometry, settings):
     return grid, window, stations, np.asarray(labels, dtype=int)
 
 
+def _has_rainfall(dataset):
+    """Whether the day has any value: rfe is empty on the days TAMSAT could not estimate."""
+    window = SimpleNamespace(lat_indices=np.repeat(np.arange(dataset.RasterYSize), dataset.RasterXSize),
+                             lon_indices=np.tile(np.arange(dataset.RasterXSize), dataset.RasterYSize))
+    return bool(np.isfinite(_read_cells(dataset, window)).any())
+
+
 def _prepare(settings, geometry, dataset_opener, is_canceled, apply_station_selection):
-    if is_canceled():
-        raise InterruptedError("TAMSAT extraction was canceled.")
+    """Stations of the run, from the first day of the first year with rainfall values."""
     year = int(settings["start_year"])
-    first_day = date(year, 1, 1)
-    try:
-        dataset = dataset_opener(first_day)
-    except Exception as exc:
-        raise RuntimeError(
-            f"Could not read the first TAMSAT raster for {first_day:%Y-%m-%d}: {exc}"
-        ) from exc
-    try:
-        grid, window, stations, labels = _grid_layout(dataset, geometry, settings)
-        first_values = _read_cells(dataset, window)
-    finally:
-        _close_dataset(dataset)
+    first_values = None
+    for offset in range((date(year + 1, 1, 1) - date(year, 1, 1)).days):
+        if is_canceled():
+            raise InterruptedError("TAMSAT extraction was canceled.")
+        first_day = date(year, 1, 1) + timedelta(days=offset)
+        try:
+            dataset = dataset_opener(first_day)
+        except Exception as exc:
+            raise RuntimeError(f"Could not read TAMSAT rainfall for {first_day:%Y-%m-%d}: {exc}") from exc
+        if dataset is None:
+            continue
+        try:
+            grid, window, stations, labels = _grid_layout(dataset, geometry, settings)
+            first_values = _read_cells(dataset, window)
+            # An empty area can be the sea, or a day without any value: only then try the next day.
+            if np.isfinite(first_values).any() or _has_rainfall(dataset):
+                break
+        finally:
+            _close_dataset(dataset)
+        first_values = None
+    if first_values is None:
+        raise ValueError(f"No TAMSAT rainfall file with values was found in {year}.")
     if is_canceled():
         raise InterruptedError("TAMSAT extraction was canceled.")
 
@@ -234,7 +249,7 @@ def _prepare(settings, geometry, dataset_opener, is_canceled, apply_station_sele
         keep_station = np.asarray([station["station"] in wanted for station in stations])
         first_values = first_values[keep_station[labels]]
         window, stations, labels = select_stations(window, stations, labels, settings["station_ids"])
-    return grid, window, stations, labels, left_out, on_grid, first_values
+    return grid, window, stations, labels, left_out, on_grid, first_day, first_values
 
 
 def build_preview(settings, geometry, dataset_opener=None, is_canceled=None):
@@ -242,7 +257,7 @@ def build_preview(settings, geometry, dataset_opener=None, is_canceled=None):
     if "pcp" not in settings["variables"]:
         raise ValueError("TAMSAT provides precipitation only: select Precipitation.")
     is_canceled = is_canceled or (lambda: False)
-    _, _, stations, _, _, _, _ = _prepare(
+    _, _, stations, _, _, _, _, _ = _prepare(
         dict(settings, variables=["pcp"]),
         geometry,
         dataset_opener or open_tamsat_raster,
@@ -286,7 +301,7 @@ def extract_tamsat(settings, aoi_geometry, progress=None, is_canceled=None, data
             progress(percentage, message)
 
     report(1.0, "Opening the first TAMSAT daily NetCDF and building native-grid stations...")
-    grid, window, stations, labels, left_out, on_grid, first_values = _prepare(
+    grid, window, stations, labels, left_out, on_grid, first_day, first_values = _prepare(
         settings, aoi_geometry, dataset_opener, is_canceled, True
     )
     station_count = len(stations)
@@ -329,6 +344,7 @@ def extract_tamsat(settings, aoi_geometry, progress=None, is_canceled=None, data
     dates_total = sum(days_by_year.values())
     dates_done = 0
     missing = 0
+    missing_files = []
     cell_index = np.arange(len(window.lon_indices))
 
     def mean_cells(values):
@@ -337,12 +353,17 @@ def extract_tamsat(settings, aoi_geometry, progress=None, is_canceled=None, data
     def read_day(day):
         if is_canceled():
             raise InterruptedError("TAMSAT extraction was canceled.")
+        if day == first_day:  # read to place the stations
+            return mean_cells(first_values)
         try:
             dataset = dataset_opener(day)
         except Exception as exc:
             raise RuntimeError(
                 f"Could not read TAMSAT rainfall for {day:%Y-%m-%d}: {exc}"
             ) from exc
+        if dataset is None:
+            missing_files.append(day)
+            return np.full(station_count, np.nan)
         try:
             _check_grid(dataset, grid)
             return mean_cells(_read_cells(dataset, window))
@@ -356,16 +377,11 @@ def extract_tamsat(settings, aoi_geometry, progress=None, is_canceled=None, data
                 raise InterruptedError("TAMSAT extraction was canceled.")
             day_count = days_by_year[year]
             fields = {"pcp_mm": np.full((day_count, station_count), np.nan, dtype=np.float32)}
-            first_index = 0
-            if year == start_year:
-                fields["pcp_mm"][0] = mean_cells(first_values)
-                dates_done += 1
-                first_index = 1
             report(
                 5.0 + 90.0 * dates_done / dates_total,
                 f"Reading TAMSAT daily rainfall: {dates_done:,} of {dates_total:,} days",
             )
-            next_index = first_index
+            next_index = 0
             pending = {}
             while next_index < day_count and len(pending) < workers:
                 if is_canceled():
@@ -401,6 +417,13 @@ def extract_tamsat(settings, aoi_geometry, progress=None, is_canceled=None, data
         )
     if missing:
         warnings.append(f"{missing:,} station-day(s) have no TAMSAT precipitation value.")
+    if missing_files:
+        dates = sorted(f"{day:%Y-%m-%d}" for day in missing_files)
+        more = f", and {len(dates) - 20:,} more" if len(dates) > 20 else ""
+        warnings.append(
+            f"{len(dates):,} daily TAMSAT file(s) are not in the archive (HTTP 404) and were written as "
+            f"missing: {', '.join(dates[:20])}{more}."
+        )
 
     report(97.0, "Writing statistics and README...")
     summary_path = writer.finish()

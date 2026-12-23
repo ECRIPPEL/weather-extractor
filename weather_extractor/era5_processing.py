@@ -119,8 +119,23 @@ class Grid:
 
 def grid_projection(ee, collection=COLLECTION, band=MASK_BAND):
     """(crs, transform) of the images of an Earth Engine collection (ERA5-Land by default)."""
-    projection = ee.ImageCollection(collection).first().select(band).projection().getInfo()
-    return projection["crs"], projection["transform"]
+    projection = ee.ImageCollection(collection).first().select(band).projection()
+    info = projection.getInfo()
+    if not isinstance(info, dict):
+        raise ValueError(
+            f"Earth Engine returned invalid projection metadata for {collection} band {band}."
+        )
+    crs = info.get("crs") or projection.crs().getInfo() or projection.wkt().getInfo()
+    transform = info.get("transform")
+    if not crs:
+        raise ValueError(
+            f"Earth Engine returned no CRS or WKT for {collection} band {band}."
+        )
+    if not isinstance(transform, (list, tuple)) or len(transform) != 6:
+        raise ValueError(
+            f"Earth Engine returned no six-term affine transform for {collection} band {band}."
+        )
+    return crs, transform
 
 
 def _ms(timestamp):
