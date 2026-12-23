@@ -26,17 +26,31 @@ try:  # Qt6 (QGIS 4) moved QAction to QtGui; Qt5 (QGIS 3) has it in QtWidgets.
 except ImportError:
     from qgis.PyQt.QtWidgets import QAction
 
-from .dialog import WeatherExtractorDialog
+from .dialog import EARTH_ENGINE_DATASETS, WeatherExtractorDialog
 from .aoi_selection import union_polygon_features
 
 
 # Ask for confirmation above this many stations.
 LARGE_STATION_COUNT = 200
-CELLS_PER_SQUARE_DEGREE = {"aorc": 120 * 120, "era5land": 10 * 10, "chirps_rnl": 20 * 20, "chirps_sat": 20 * 20}
+CELLS_PER_SQUARE_DEGREE = {
+    "aorc": 120 * 120, "era5land": 10 * 10, "gridmet": 24 * 24,
+    "chirps_rnl": 20 * 20, "chirps_sat": 20 * 20,
+    "prism": 24 * 24, "tamsat": 711, "arc2": 10 * 10, "rfe2": 10 * 10,
+}
 # Name of each gridded dataset in task titles, messages, and layer names.
-GRIDDED_NAMES = {"aorc": "AORC", "era5land": "ERA5-Land", "chirps_rnl": "CHIRPS 3.0 RNL", "chirps_sat": "CHIRPS 3.0 SAT"}
+GRIDDED_NAMES = {
+    "aorc": "AORC", "era5land": "ERA5-Land", "gridmet": "gridMET", "chirps_rnl": "CHIRPS 3.0 RNL",
+    "chirps_sat": "CHIRPS 3.0 SAT", "prism": "PRISM", "tamsat": "TAMSAT",
+    "arc2": "ARC2", "rfe2": "RFE2",
+}
 # Colour of the preview stations of each gridded dataset.
-PREVIEW_COLORS = {"aorc": "31,120,180", "era5land": "106,61,154", "chirps_rnl": "51,160,44", "chirps_sat": "51,160,44"}
+PREVIEW_COLORS = {
+    "aorc": "31,120,180", "era5land": "106,61,154", "gridmet": "0,150,136",
+    "chirps_rnl": "51,160,44",
+    "chirps_sat": "51,160,44", "prism": "255,127,0",
+    "tamsat": "117,80,123",
+    "arc2": "166,97,26", "rfe2": "31,120,180",
+}
 KM_PER_DEGREE = 111.195
 # Supplied by QGIS; NOAA AORC support dependencies (xarray, zarr...) are installed on first use.
 GRIDDED_MODULES = ["numpy", "pandas", "shapely", "tzdata", "osgeo"]
@@ -265,7 +279,7 @@ class WeatherExtractorPlugin:
 
         try:
             dataset = settings.get("dataset", "aorc")
-            if dataset != "aorc":
+            if dataset in EARTH_ENGINE_DATASETS:
                 from .et_processing import connect, import_earth_engine
                 from .et_tab import earth_engine_library_paths
 
@@ -278,15 +292,33 @@ class WeatherExtractorPlugin:
                     connect(ee, project, progress)
                     projection, fetcher = self._earth_engine_access(ee, dataset, is_canceled)
                     progress(50.0, f"Finding the {GRIDDED_NAMES[dataset]} cells over land...")
-                    return build_preview(settings, geometry, projection=projection, fetcher=fetcher)
-            else:
+                    return build_preview(
+                        settings, geometry, projection=projection, fetcher=fetcher,
+                        is_canceled=is_canceled,
+                    )
+            elif dataset == "aorc":
                 from .grid_preview import build_preview
 
                 def function(progress, is_canceled):
                     progress(10.0, "Reading AORC grid metadata...")
                     if is_canceled():
                         raise InterruptedError("The check of available gridded data was canceled.")
-                    return build_preview(settings, geometry)
+                    return build_preview(settings, geometry, is_canceled=is_canceled)
+            elif dataset in ("tamsat", "arc2", "rfe2"):
+                from .grid_preview import build_preview
+
+                def function(progress, is_canceled):
+                    if is_canceled():
+                        raise InterruptedError("The check of available gridded data was canceled.")
+                    source = {
+                        "tamsat": "TAMSAT NetCDF file",
+                        "arc2": "ARC2 binary grid",
+                        "rfe2": "RFE2 binary grid",
+                    }[dataset]
+                    progress(10.0, f"Reading one {source} to check native-grid cells...")
+                    return build_preview(settings, geometry, is_canceled=is_canceled)
+            else:
+                raise ValueError(f"Unknown gridded dataset: {dataset}")
         except Exception as exc:
             dialog.grid_preview_status.setText(f"Check could not start: {exc}")
             QMessageBox.critical(
@@ -353,7 +385,8 @@ class WeatherExtractorPlugin:
                 dialog.set_progress(0, "Ready to extract.")
                 return
 
-        if settings.get("dataset", "aorc") != "aorc":
+        dataset = settings.get("dataset", "aorc")
+        if dataset in EARTH_ENGINE_DATASETS:
             from .chirps_processing import extract_chirps
             from .era5_processing import extract_era5
             from .et_processing import import_earth_engine
@@ -368,15 +401,40 @@ class WeatherExtractorPlugin:
                 QMessageBox.critical(self.iface.mainWindow(), "Google Earth Engine unavailable", str(exc))
                 return
             ee_settings = dict(settings, project=settings["et"]["project"])
-            extract = extract_era5 if settings["dataset"] == "era5land" else extract_chirps
+            if dataset == "era5land":
+                extract = extract_era5
+            elif dataset == "gridmet":
+                from .gridmet_processing import extract_gridmet
+
+                extract = extract_gridmet
+            elif dataset == "prism":
+                from .prism_processing import extract_prism
+
+                extract = extract_prism
+            else:
+                extract = extract_chirps
 
             def function(progress, is_canceled):
                 return extract(ee_settings, geometry, progress=progress, is_canceled=is_canceled, ee_module=ee)
-        else:
+        elif dataset == "aorc":
             from .aorc_processing import extract_aorc
 
             def function(progress, is_canceled):
                 return extract_aorc(settings, geometry, progress=progress, is_canceled=is_canceled)
+        elif dataset == "tamsat":
+            from .tamsat_processing import extract_tamsat
+
+            def function(progress, is_canceled):
+                return extract_tamsat(settings, geometry, progress=progress, is_canceled=is_canceled)
+        elif dataset in ("arc2", "rfe2"):
+            from .africa_precipitation_processing import extract_africa_precipitation
+
+            def function(progress, is_canceled):
+                return extract_africa_precipitation(
+                    settings, geometry, progress=progress, is_canceled=is_canceled
+                )
+        else:
+            raise ValueError(f"Unknown gridded dataset: {dataset}")
 
         try:
             self._launch("aorc", function, dialog.set_progress)
@@ -719,6 +777,14 @@ class WeatherExtractorPlugin:
     def _earth_engine_access(ee, dataset, is_canceled):
         """(projection, fetcher) of a gridded dataset read through Earth Engine."""
         if dataset != "era5land":
+            if dataset == "gridmet":
+                from .gridmet_processing import earth_engine_access
+
+                return earth_engine_access(ee, is_canceled)
+            if dataset == "prism":
+                from .prism_processing import earth_engine_access
+
+                return earth_engine_access(ee, is_canceled)
             from .chirps_processing import earth_engine_access
 
             return earth_engine_access(ee, dataset, is_canceled)
@@ -803,7 +869,12 @@ class WeatherExtractorPlugin:
             self._show_grid_preview(result)
             dialog.grid_preview_status.setText(result["headline"])
             dialog.grid_preview_status.setToolTip(result["summary"])
-            dialog.set_progress(100, "Check complete; no weather data was downloaded.")
+            message = (
+                "Check complete; no weather time series was downloaded."
+                if result.get("dataset") in ("prism", "tamsat", "arc2", "rfe2")
+                else "Check complete; no weather data was downloaded."
+            )
+            dialog.set_progress(100, message)
         elif error is not None and not isinstance(error, InterruptedError):
             dialog.grid_preview_status.setText(f"Check failed: {error}")
             dialog.set_progress(0, "Check of available data failed.")

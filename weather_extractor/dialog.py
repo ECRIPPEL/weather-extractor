@@ -780,7 +780,7 @@ class WeatherExtractorDialog(QDialog):
             existing = any((folder / name).exists() for name in GRIDDED_OUTPUTS) or any(
                 next(folder.glob(pattern), None) is not None
                 for pattern in (
-                    "aorc_*", "era5_*", "chirps_*", "prism_*", "tamsat_*", "arc2_*", "rfe2_*"
+                    "aorc_*", "era5_*", "chirps_*", "gridmet_*", "prism_*", "tamsat_*", "arc2_*", "rfe2_*"
                 )
             )
         if not existing:

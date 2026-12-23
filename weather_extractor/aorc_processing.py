@@ -44,6 +44,10 @@ VARIABLE_LABELS = {
     "evap": "total evaporation",
     "runoff": "runoff",
     "soil": "soil moisture",
+    "rmin": "minimum relative humidity",
+    "rmax": "maximum relative humidity",
+    "sph": "specific humidity",
+    "th": "wind direction",
 }
 # Offered by ERA5-Land only (the AORC archive has no such fields).
 EXTRA_VARIABLES = ["evap", "runoff", "soil"]
@@ -86,6 +90,7 @@ STEP_COLUMNS = {"daily": DAILY_COLUMNS, "hourly": HOURLY_COLUMNS}
 COLUMN_DECIMALS = {
     "pcp_mm": 2, "temp_c": 2, "tmax_c": 2, "tmin_c": 2, "slr_mj_m2": 3, "slr_mj_m2_day": 3,
     "rh_fraction": 3, "wind_ms": 2, "eto_mm": 3, "evap_mm": 3, "runoff_mm": 3,
+    "rhmin_pct": 2, "rhmax_pct": 2, "specific_humidity_kg_kg": 6, "wind_direction_deg": 2,
     **{column: 3 for column in SOIL_COLUMNS},
 }
 PROJECTED_DECIMALS = 2  # metres or feet of a projected target CRS
@@ -944,6 +949,8 @@ class _Statistics:
         self.squares = np.zeros(shape)
         self.minimum = np.full(shape, np.inf)
         self.maximum = np.full(shape, -np.inf)
+        self.direction_sin = np.zeros(shape)
+        self.direction_cos = np.zeros(shape)
 
     def update(self, table):
         for index, column in enumerate(self.columns):
@@ -960,6 +967,10 @@ class _Statistics:
             self.maximum[index] = np.fmax(
                 self.maximum[index], np.where(valid, values, -np.inf).max(axis=0)
             )
+            if column == "wind_direction_deg":
+                radians = np.deg2rad(np.where(valid, values, 0.0))
+                self.direction_sin[index] += np.sin(radians).sum(axis=0)
+                self.direction_cos[index] += np.cos(radians).sum(axis=0)
 
     def frame(self):
         rows = []
@@ -968,14 +979,28 @@ class _Statistics:
                 count = self.count[index, station_index]
                 missing = self.missing[index, station_index]
                 total = count + missing
-                mean = self.total[index, station_index] / count if count else np.nan
-                if count > 1:
+                if column == "wind_direction_deg" and count:
+                    sine = self.direction_sin[index, station_index]
+                    cosine = self.direction_cos[index, station_index]
+                    mean = np.mod(np.rad2deg(np.arctan2(sine, cosine)), 360.0)
+                    if np.isclose(mean, 360.0, atol=1e-10):
+                        mean = 0.0
+                    resultant = min(1.0, math.hypot(sine, cosine) / count)
+                    std = (
+                        math.degrees(math.sqrt(-2.0 * math.log(resultant)))
+                        if count > 1 and resultant > 1e-12
+                        else (0.0 if count == 1 else np.nan)
+                    )
+                else:
+                    mean = self.total[index, station_index] / count if count else np.nan
+                    std = np.nan
+                if column != "wind_direction_deg" and count > 1:
                     variance = (
                         self.squares[index, station_index]
                         - count * mean * mean
                     ) / (count - 1)
                     std = math.sqrt(max(variance, 0.0))
-                else:
+                elif column != "wind_direction_deg":
                     std = np.nan
                 decimals = COLUMN_DECIMALS.get(column, 3)
                 rows.append(
@@ -997,7 +1022,10 @@ class _Statistics:
 class OutputWriter:
     """Create output files once, then append one local year at a time."""
 
-    def __init__(self, stations, output_dir, settings, variables, timezone, source="NOAA/NWS AORC v1.1"):
+    def __init__(
+        self, stations, output_dir, settings, variables, timezone,
+        source="NOAA/NWS AORC v1.1", daily_columns=None,
+    ):
         self.stations = stations
         self.output_dir = Path(output_dir)
         self.variables = variables
@@ -1016,6 +1044,10 @@ class OutputWriter:
             step: [column for variable in variables for column in STEP_COLUMNS[step][variable]]
             for step in (self.timesteps or ["daily"])
         }
+        if daily_columns is not None:
+            if "hourly" in self.timesteps:
+                raise ValueError("Custom native daily columns cannot be written as hourly output.")
+            self.csv_columns["daily"] = list(daily_columns)
         self.statistics = {
             step: _Statistics(stations, columns, step) for step, columns in self.csv_columns.items()
         }
@@ -1097,17 +1129,28 @@ class OutputWriter:
             self._write_cli()
         return [station["station"] for station in removed]
 
-    def write_year(self, hours, series):
-        for values in series.values():
+    def write_year(self, hours, series, daily_series=None):
+        data_series = daily_series if daily_series is not None else series
+        for values in data_series.values():
             values = np.asarray(values, dtype=float)
             if values.ndim == 2 and values.shape[1] == len(self.has_data):
                 self.has_data |= np.isfinite(values).any(axis=0)
         swat_hourly = self.write_swat and self.swat_pcp_step == "hourly" and "pcp" in self.variables
-        dates, daily = (
-            daily_from_hourly(hours, series, self.timezone, self.latitudes)
-            if "daily" in self.csv_columns or self.write_swat
-            else (None, None)
-        )
+        if daily_series is None:
+            dates, daily = (
+                daily_from_hourly(hours, series, self.timezone, self.latitudes)
+                if "daily" in self.csv_columns or self.write_swat
+                else (None, None)
+            )
+        else:
+            if "hourly" in self.timesteps:
+                raise ValueError("Native daily values cannot be written as hourly output.")
+            dates = pd.DatetimeIndex(hours.tz_convert(self.timezone).tz_localize(None).normalize())
+            daily = {column: np.asarray(values, dtype=float) for column, values in daily_series.items()}
+            expected = set(self.csv_columns.get("daily", []))
+            if set(daily) != expected or any(values.shape != (len(dates), len(self.stations))
+                                             for values in daily.values()):
+                raise ValueError("Native daily values do not match the selected station and variable columns.")
         hourly = (
             hourly_output(series, hours, self.latitudes, self.longitudes)
             if "hourly" in self.csv_columns or swat_hourly
